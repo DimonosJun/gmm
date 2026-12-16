@@ -3,7 +3,7 @@
 
 const bridge = window.vkBridge;
 const API_URL = 'https://script.google.com/macros/s/AKfycbz9lnfF7rwCa2ApbIEyQXciery80wFQi28blFIJ8W1OevB0FBA-8JzBJC2_127aQ5toNw/exec';
-const SECRET = 'posidelki-2026-secret';
+const SECRET = 'gimmemymoney_food';
 
 const $ = (id) => document.getElementById(id);
 const setStatus = (t) => { $('status').textContent = t; };
