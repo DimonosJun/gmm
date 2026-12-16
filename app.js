@@ -1,4 +1,4 @@
-const API_URL = 'https://script.google.com/macros/s/AKfycbweDW75rf-6pbbrskr5iE4hDrVbfId_9nwwbcKI5CVEo1bv1oc0YtmEq-ANwMEIulD4Wg/exec'; // https://script.google.com/macros/s/.../exec
+const API_URL = 'https://script.google.com/macros/s/AKfycbxB1aMiX6-51EilY1OpHdAoahiGaRgJ92aSoMZird7PeeQAWyeF72qVKopd93jKvoumMQ/exec'; // https://script.google.com/macros/s/.../exec
 const KEY = 'gimmemymoney_food';
 
 const bridge = window.vkBridge;
