@@ -1,4 +1,4 @@
-const API_URL = 'ВСТАВЬТЕ_ЗДЕСЬ_URL_ВАШЕГО_СКРИПТА'; // https://script.google.com/macros/s/.../exec
+const API_URL = 'https://script.google.com/macros/s/AKfycbzlUmNNurgnP3LPIG2P-XSW7fsL88CeYxow4U9GkKyXX-sJTl6MaV7usPyjWvGVDi2GYg/exec'; // https://script.google.com/macros/s/.../exec
 const KEY = 'gimmemymoney_food';
 
 const bridge = window.vkBridge;
