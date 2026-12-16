@@ -11,63 +11,141 @@
       background: #f7f7f7; color: #1a1a1a;
       -webkit-font-smoothing: antialiased;
     }
-    .safe { padding-bottom: env(safe-area-inset-bottom); }
     header {
       position: sticky; top: 0; z-index: 10;
       background: #fff; border-bottom: 1px solid #e8e8e8;
-      padding: 14px 16px 12px;
+      padding: 12px 16px; display: flex; align-items: center; gap: 10px;
     }
     header h1 { font-size: 18px; font-weight: 600; }
-    header p { font-size: 13px; color: #666; margin-top: 4px; }
+    header p { font-size: 13px; color: #666; margin-top: 2px; }
+    #btn-back {
+      border: none; background: #eef2f7; border-radius: 8px;
+      width: 34px; height: 34px; font-size: 18px; cursor: pointer; flex-shrink: 0;
+    }
     .card {
       background: #fff; border-radius: 12px; margin: 12px 16px;
       padding: 14px 16px; box-shadow: 0 1px 2px rgba(0,0,0,.04);
     }
+    .card-title { font-size: 15px; font-weight: 600; margin-bottom: 8px; }
     .btn {
       display: inline-block; background: #0077FF; color: #fff;
-      border: none; border-radius: 10px; padding: 12px 18px;
-      font-size: 15px; font-weight: 500; cursor: pointer;
+      border: none; border-radius: 10px; padding: 10px 16px;
+      font-size: 14px; font-weight: 500; cursor: pointer; margin-top: 10px;
     }
     .btn:active { opacity: .85; }
-    .muted { color: #888; font-size: 13px; margin-top: 8px; }
+    .btn-ghost { background: #eef2f7; color: #333; }
+    .inp {
+      width: 100%; border: 1px solid #ddd; border-radius: 10px;
+      padding: 10px 12px; font-size: 15px; margin-bottom: 8px; background: #fff;
+    }
+    .form { margin-top: 10px; padding-top: 10px; border-top: 1px solid #eee; }
+    .muted { color: #888; font-size: 13px; margin-top: 6px; }
     .avatar {
       width: 40px; height: 40px; border-radius: 50%;
       display: inline-flex; align-items: center; justify-content: center;
       font-size: 18px; font-weight: 600; color: #fff; flex-shrink: 0;
     }
     .row { display: flex; align-items: center; gap: 10px; }
+    .item {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 10px 0; border-bottom: 1px solid #f0f0f0; cursor: pointer;
+    }
+    .item:last-child { border-bottom: none; }
+    .item-title { font-size: 15px; font-weight: 500; }
+    .chev { color: #bbb; font-size: 20px; }
+    .mini-btn {
+      border: none; background: #eef2f7; border-radius: 8px;
+      padding: 6px 10px; font-size: 13px; cursor: pointer; margin-left: 6px;
+    }
+    .badge {
+      display: inline-block; background: #eef2f7; color: #555; border-radius: 6px;
+      padding: 2px 8px; font-size: 12px; margin-left: 6px;
+    }
+    .badge-payer { background: #ffe9c2; color: #8a5a00; }
+    label.muted { display: block; margin: 6px 0; }
   </style>
 </head>
 <body>
   <div id="app">
     <header>
-      <h1>Посиделки</h1>
-      <p id="status">Подключение к VK…</p>
+      <button id="btn-back" style="display:none;">←</button>
+      <div>
+        <h1 id="h-title">Посиделки</h1>
+        <p id="status">Подключение к VK…</p>
+      </div>
     </header>
 
-    <div class="card">
-      <div class="row">
-        <div class="avatar" id="my-avatar">?</div>
-        <div>
-          <div id="my-name">…</div>
-          <div class="muted" id="my-id">—</div>
+    <!-- Экран: список компаний -->
+    <div id="screen-companies">
+      <div class="card">
+        <div class="row">
+          <div class="avatar" id="my-avatar">?</div>
+          <div>
+            <div id="my-name">…</div>
+            <div class="muted" id="my-id">—</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">Компании</div>
+        <div id="companies-list"></div>
+        <button class="btn" id="btn-new-company">Создать компанию</button>
+        <div class="form" id="company-create" style="display:none;">
+          <input id="new-company-name" class="inp" placeholder="Название компании">
+          <label class="muted"><input type="radio" name="vis" value="open" checked> открытая — видна всем в списке</label>
+          <label class="muted"><input type="radio" name="vis" value="closed"> закрытая — видна только мне</label>
+          <button class="btn" id="btn-company-save">Создать</button>
+          <button class="btn btn-ghost" id="btn-company-cancel">Отмена</button>
         </div>
       </div>
     </div>
 
-    <div class="card">
-      <div style="font-size:15px;font-weight:600;margin-bottom:8px;">Компании</div>
-      <div class="muted" id="companies-empty">Пока пусто — создай первую компанию.</div>
-      <div id="companies-list" style="display:none;"></div>
-      <button class="btn" id="btn-new-company" style="margin-top:10px;">Создать компанию</button>
+    <!-- Экран: внутри компании -->
+    <div id="screen-company" style="display:none;">
+      <div class="card">
+        <div class="card-title" id="company-name">…</div>
+        <div class="muted" id="company-meta"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">Участники</div>
+        <div id="members-list"></div>
+        <button class="btn" id="btn-add-member">Добавить участника</button>
+        <div class="form" id="member-form" style="display:none;">
+          <input id="mf-name" class="inp" placeholder="Имя">
+          <label class="muted">Вес: <input id="mf-weight" type="number" step="0.1" min="0.1" max="9.9" value="1" style="width:70px;"> (0.5 — например, ребёнок)</label>
+          <label class="muted">VK id: <input id="mf-vkid" type="number" placeholder="необязательно, если профиль есть"></label>
+          <label class="muted">Семья: <select id="mf-family"></select></label>
+          <button class="btn" id="btn-member-save">Сохранить</button>
+          <button class="btn btn-ghost" id="btn-member-cancel">Отмена</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">Семьи</div>
+        <div id="families-list"></div>
+        <button class="btn" id="btn-add-family">Создать семью</button>
+        <div class="form" id="family-form" style="display:none;">
+          <input id="ff-name" class="inp" placeholder="Название семьи, напр. «Семья Димы»">
+          <label class="muted">Плательщик: <select id="ff-payer"></select></label>
+          <div class="muted">Члены семьи:</div>
+          <div id="ff-members" style="margin:6px 0;"></div>
+          <button class="btn" id="btn-family-save">Сохранить</button>
+          <button class="btn btn-ghost" id="btn-family-cancel">Отмена</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">Мероприятия</div>
+        <div class="muted">Шаг 3 — здесь появятся мероприятия, покупки и подсчёт.</div>
+      </div>
     </div>
 
-    <div class="muted" style="padding:0 16px 20px;">
-      Мини-приложение «Посиделки» · шаг 1 из 6 — каркас.
-    </div>
+    <div class="muted" style="padding:0 16px 20px;">Мини-приложение «Посиделки» · шаг 2 из 6 — компании и участники.</div>
   </div>
 
-  <script src="https://unpkg.com/@vkontakte/vk-bridge/dist/browser.min.js"></script>
-  <script src="./app.js"></script>
+  <script src="https://unpkg.com/@vkontakte/vk-bridge@2.16.2/dist/browser.min.js"></script>
+  <script src="./app.js?v=3"></script>
 </body>
 </html>
