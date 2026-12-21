@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Посиделки — мероприятие</title>
+<link rel="stylesheet" href="./style.css?v=20">
+</head>
+<body>
+  <div id="msg" class="msg"></div>
+  <div id="boot" class="boot"><span class="spinner"></span> Загружаю мероприятие…</div>
+  <div id="main" style="display:none">
+    <div class="card">
+      <a class="back" id="back-link" href="./company.html">← Компания</a>
+      <div class="hrow">
+        <h2 id="ename">Мероприятие</h2>
+        <span id="loading" style="display:none"><span class="spinner"></span></span>
+        <span class="hactions">
+          <button class="icon-btn" id="rename-event" title="Переименовать мероприятие">✎</button>
+          <button class="icon-btn" id="delete-event" title="Удалить мероприятие">🗑</button>
+		  <button id="freeze-btn" class="ghost">❄ Зафиксировать</button>
+              <div id="frozen-note" class="muted" style="display:none">Зафиксировано — только просмотр. Нажмите «Отжать», чтобы снова редактировать.</div>
+        </span>
+      </div>
+      <div id="name-editor"></div>
+
+      <details class="sec" open>
+        <summary>Покупки <span id="pu-count" class="muted"></span></summary>
+        <button id="pu-add" class="ghost" data-act="pu-add">Добавить покупку</button>
+        <div id="purchases"></div>
+        <div id="pu-editor-area"></div>
+      </details>
+	  
+	  <details class="sec">
+	    <summary>Расчёт <span id="calc-count" class="muted"></span></summary>
+	    <div id="calc"></div>
+	  </details>
+
+
+      <details class="sec" open>
+        <summary>Участвовали <span id="a-count" class="muted"></span></summary>
+        <div id="attendees"></div>
+        <div id="pick-area"></div>
+      </details>
+
+      <details class="sec">
+        <summary>Доступные <span id="d-count" class="muted"></span></summary>
+        <div class="inline"><button id="refresh-avail" class="ghost">Обновить</button></div>
+        <div id="available"></div>
+        <div id="merge-area"></div>
+      </details>
+    </div>
+  </div>
+
+  <script src="https://unpkg.com/@vkontakte/vk-bridge/dist/browser.min.js"></script>
+  <script src="./common.js?v=21"></script>
+  <script src="./event.js?v=31"></script>
+</body>
+</html>
