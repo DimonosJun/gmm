@@ -356,18 +356,37 @@ function calcSig() {
   return JSON.stringify([at, pus]);
 }
 
-// кто может ставить галочку перевода.
-// Пока ВК-профили не привязаны, vkId у получателя нет — может любой из компании.
-// После интеграции с ВК recipientVkId вернёт id получателя, и нажать сможет только он
-const CURRENT_VK_ID = '';
+// кто может ставить галочку перевода: получатель с привязанным ВК — только он,
+// без привязки — любой из компании. VK_USER_ID приходит из common.js (vk-bridge)
 function recipientVkId(t) {
-  return ''; // заполним на этапе ВК-интеграции
+  if (!state.ev) return '';
+  const to = String(t.to.key || '');
+  let pid = '';
+  if (to.indexOf('I:') === 0) {
+    const a = state.ev.attendees.find(x => x.epId === to.slice(2));
+    pid = a ? a.participantId : '';
+  } else if (to.indexOf('F:') === 0) {
+    const fid = to.slice(2);
+    const fam = state.ev.company.families.find(f => String(f.id) === String(fid));
+    pid = fam ? fam.payerId : '';
+    if (!pid) {
+      const m = state.ev.attendees.filter(x => String(x.familyId) === String(fid));
+      const payer = m.find(x => x.isPayer) || m[0];
+      pid = payer ? payer.participantId : '';
+    }
+  }
+  if (!pid) return '';
+  const p = state.ev.company.participants.find(x => x.id === pid);
+  return p ? String(p.vkId || '') : '';
 }
 function canToggleTransfer(t) {
   const vk = recipientVkId(t);
   if (!vk) return true;
-  return vk === CURRENT_VK_ID;
+  const me = String(window.VK_USER_ID || '');
+  if (!me) return true;
+  return vk === me;
 }
+
 
 function renderCalc() {
   const el = $('calc');
