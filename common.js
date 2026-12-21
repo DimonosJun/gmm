@@ -12,7 +12,7 @@ function esc(s) {
 
 function fmt(n) {
   const v = Math.round(n * 100) / 100;
-  return (Number.isInteger(v) ? v : v.toFixed(2)) + ' ₽';
+  return (Number.isInteger(v) ? v : v.toFixed(2)) + ' \u20bd';
 }
 
 function setMsg(t, isErr) {
@@ -27,13 +27,52 @@ function setLoading(on) {
   if (l) l.style.display = on ? 'inline' : 'none';
 }
 
+// ---------- ВК-интеграция ----------
+// В мини-аппе ВК параметры запуска (vk_user_id, vk_app_id, sign и др.) приходят
+// в адресной строке. Их пересылаем на сервер вместо клиентского ключа:
+// сервер проверяет подпись своим защищённым ключом. Вне ВК работает старый путь по KEY.
+window.VK_USER_ID = '';
+window.VK_PARAMS = []; // пары [имя, значение] всех vk_*-параметров запуска
+
+function collectVkParams() {
+  const q = new URLSearchParams(location.search);
+  const parts = [];
+  q.forEach(function (v, k) {
+    if (k.indexOf('vk_') === 0 || k === 'sign') parts.push([k, v]);
+  });
+  window.VK_PARAMS = parts;
+  const uid = q.get('vk_user_id');
+  if (uid) window.VK_USER_ID = String(uid);
+}
+
+// подпись проверяется на сервере, так что параметры нужно собрать сразу при загрузке
+collectVkParams();
+
+function vkLoadBridge() {
+  return new Promise(function (resolve) {
+    if (window.vkBridge) return resolve();
+    const s = document.createElement('script');
+    s.src = 'https://unpkg.com/@vkontakte/vk-bridge/dist/vk-bridge.min.js';
+    s.onload = function () { resolve(); };
+    s.onerror = function () { resolve(); };
+    setTimeout(resolve, 4000);
+    document.head.appendChild(s);
+  });
+}
+
 // ---------- JSONP-транспорт (обходит CORS) ----------
 let cbCounter = 0;
 
 function api(action, params = {}) {
   return new Promise((resolve, reject) => {
     const cb = 'pkcb' + Date.now().toString(36) + (cbCounter++);
-    const q = new URLSearchParams(Object.assign({ key: KEY, action: action }, params));
+    const base = Object.assign({ action: action }, params);
+    if (window.VK_PARAMS && window.VK_PARAMS.length) {
+      window.VK_PARAMS.forEach(pr => { base[pr[0]] = pr[1]; });
+    } else {
+      base.key = KEY;
+    }
+    const q = new URLSearchParams(base);
     q.set('callback', cb); // без этого сервер отдаёт голый JSON — браузер его не исполняет
     q.set('_', Date.now().toString(36) + Math.random().toString(36).slice(2)); // ломает кэш Google
     const s = document.createElement('script');
@@ -77,14 +116,15 @@ function cacheDel(k) {
 
 // ---------- Инициализация ----------
 function initPage() {
-  if (window.vkBridge) {
-    // вне ВК мост молчит — ждём максимум 3 секунды и идём дальше
-    Promise.race([
-      window.vkBridge.send('VKWebAppInit'),
+  if (!window.VK_PARAMS.length) return Promise.resolve(); // вне ВК — ничего не ждём
+  return vkLoadBridge().then(function () {
+    if (!window.vkBridge) return null;
+    // штатная инициализация мини-аппа; если зависнет — не ждём дольше 3 секунд
+    return Promise.race([
+      window.vkBridge.send('VKWebAppInit').catch(function () {}),
       new Promise(r => setTimeout(r, 3000))
-    ]).catch(() => {});
-  }
-  return Promise.resolve();
+    ]);
+  });
 }
 
 // ---------- Аватарки ----------
@@ -171,7 +211,13 @@ function uploadAvatar(type, id, file, companyId, onDone) {
       form.method = 'POST';
       form.action = API_URL;
       form.target = frameName;
-      [['key', KEY], ['action', 'setAvatar'], ['type', type], ['id', String(id)], ['dataUrl', dataUrl]].forEach(pr => {
+      const fields = [['action', 'setAvatar'], ['type', type], ['id', String(id)], ['dataUrl', dataUrl]];
+      if (window.VK_PARAMS && window.VK_PARAMS.length) {
+        window.VK_PARAMS.forEach(pr => fields.push([pr[0], pr[1]]));
+      } else {
+        fields.unshift(['key', KEY]);
+      }
+      fields.forEach(pr => {
         const inp = document.createElement('input');
         inp.type = 'hidden';
         inp.name = pr[0];
