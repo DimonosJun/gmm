@@ -1,5 +1,5 @@
 const API_URL = 'https://script.google.com/macros/s/AKfycbyecXZ0Ju21AVyPMb5ldX_XbeKULK1S_KdLopKokDYHIQHygOtbBYaZIZIzs_Q6jI0ETQ/exec';
-const KEY = 'posidelki-2026-secret';
+const KEY = 'posidelki-2026-secret'; // работает только вне ВК — при прямом запуске с десктопа
 const CACHE_TTL = 60000;
 
 function $(id) { return document.getElementById(id); }
@@ -12,7 +12,7 @@ function esc(s) {
 
 function fmt(n) {
   const v = Math.round(n * 100) / 100;
-  return (Number.isInteger(v) ? v : v.toFixed(2)) + ' \u20BD';
+  return (Number.isInteger(v) ? v : v.toFixed(2)) + ' ₽';
 }
 
 function setMsg(t, isErr) {
@@ -27,29 +27,89 @@ function setLoading(on) {
   if (l) l.style.display = on ? 'inline' : 'none';
 }
 
-// ---------- ВК: параметры запуска, VK USER ID, мост ----------
+// ---------- ВК: мост, подпись, личность ----------
 window.VK_USER_ID = '';
-window.VK_LAUNCH = null; // подписанные vk_*-параметры запуска
-window.VK_READY = Promise.resolve();
+window.VK_USER_NAME = '';
+window.VK_USER_PHOTO = '';
+window.VK_APP_ID = '';
+window.VK_READY = null;
 
-(function () {
+// подписанные параметры запуска из адресной строки: все vk_* + sign
+function vkLaunch() {
+  if (window._vkLaunch) return window._vkLaunch;
+  const out = {};
   const sp = new URLSearchParams(location.search);
-  const vk = {};
-  let hasVk = false;
   sp.forEach(function (v, k) {
-    if (k === 'sign' || k.indexOf('vk_') === 0) { vk[k] = v; hasVk = true; }
+    if (k.indexOf('vk_') === 0 || k === 'sign') out[k] = v;
   });
-  if (!hasVk) return; // вне ВК мост не нужен, работаем по ключу
-  window.VK_LAUNCH = vk;
-  window.VK_USER_ID = String(vk.vk_user_id || '');
-  window.VK_READY = new Promise(function (resolve) {
+  window._vkLaunch = out;
+  return out;
+}
+
+function vkInApp() {
+  const p = vkLaunch();
+  return !!(p.vk_app_id || p.sign);
+}
+
+function loadBridge() {
+  return new Promise(function (resolve) {
+    if (window.vkBridge) return resolve(window.vkBridge);
     const s = document.createElement('script');
-    s.src = 'https://unpkg.com/@vkontakte/vk-bridge@2/dist/vk-bridge.js';
-    s.onload = function () { resolve(); };
-    s.onerror = function () { resolve(); };
+    s.src = 'https://unpkg.com/@vkontakte/vk-bridge/dist/browser.min.js';
+    s.onload = function () { resolve(window.vkBridge || null); };
+    s.onerror = function () { resolve(null); };
     document.head.appendChild(s);
+    setTimeout(function () { resolve(window.vkBridge || null); }, 5000);
   });
-})();
+}
+
+function vkUserInfo(bridge) {
+  return bridge.send('VKWebAppGetUserInfo').then(function (u) {
+    window.VK_USER_ID = String(u.id || '');
+    window.VK_USER_NAME = [u.first_name, u.last_name].filter(Boolean).join(' ');
+    window.VK_USER_PHOTO = u.photo_100 || u.photo_200 || '';
+    return u;
+  }).catch(function () { return null; });
+}
+
+// ---------- Шапка «Должок! ☝️» на всех экранах ----------
+function injectHeader() {
+  if (document.querySelector('.app-header')) return;
+  const page = (location.pathname.split('/').pop() || 'index.html').toLowerCase();
+  let back = '';
+  if (page.indexOf('event') === 0) {
+    const cid = new URLSearchParams(location.search).get('companyId');
+    if (cid) back = './company.html?companyId=' + encodeURIComponent(cid);
+  } else if (page.indexOf('company') === 0) {
+    back = './index.html';
+  }
+  const bar = document.createElement('div');
+  bar.className = 'app-header';
+  bar.innerHTML =
+    (back ? '<a class="hdr-back" href="' + esc(back) + '" aria-label="Назад">&#8592;</a>' : '<span class="hdr-spacer"></span>') +
+    '<div class="hdr-title">Должок! \u261d\uFE0F</div>' +
+    '<span class="hdr-user" id="hdr-user"></span>';
+  document.body.insertBefore(bar, document.body.firstChild);
+}
+
+function paintUser() {
+  const el = $('hdr-user');
+  if (!el) return;
+  el.innerHTML = avatarHtml(window.VK_USER_PHOTO, window.VK_USER_NAME || '?', 'md');
+}
+
+async function initPage() {
+  if (document.body) injectHeader();
+  else document.addEventListener('DOMContentLoaded', injectHeader);
+  if (!vkInApp()) { paintUser(); return; } // вне ВК — ключ, без моста
+  const bridge = await loadBridge();
+  if (bridge) {
+    try { await bridge.send('VKWebAppInit'); } catch (e) {}
+    window.VK_APP_ID = String(vkLaunch().vk_app_id || '');
+    await Promise.race([vkUserInfo(bridge), new Promise(function (r) { setTimeout(r, 4000); })]);
+  }
+  paintUser();
+}
 
 // ---------- JSONP-транспорт (обходит CORS) ----------
 let cbCounter = 0;
@@ -57,13 +117,9 @@ let cbCounter = 0;
 function api(action, params = {}) {
   return new Promise((resolve, reject) => {
     const cb = 'pkcb' + Date.now().toString(36) + (cbCounter++);
-    const q = new URLSearchParams(Object.assign({ action: action }, params));
-    if (window.VK_LAUNCH) {
-      // в ВК идём по подписи vk_*-параметров — ключ из клиента не нужен
-      Object.keys(window.VK_LAUNCH).forEach(k => q.set(k, window.VK_LAUNCH[k]));
-    } else {
-      q.set('key', KEY); // прямой доступ вне ВК — по старому ключу
-    }
+    // в ВК каждый запрос несёт подписанные параметры запуска вместо клиентского ключа
+    const extra = vkInApp() ? vkLaunch() : { key: KEY };
+    const q = new URLSearchParams(Object.assign({}, params, { action: action }, extra));
     q.set('callback', cb); // без этого сервер отдаёт голый JSON — браузер его не исполняет
     q.set('_', Date.now().toString(36) + Math.random().toString(36).slice(2)); // ломает кэш Google
     const s = document.createElement('script');
@@ -105,20 +161,8 @@ function cacheDel(k) {
   try { localStorage.removeItem('pk:' + k); } catch (e) {}
 }
 
-// ---------- Инициализация ----------
-function initPage() {
-  return Promise.resolve(window.VK_READY).then(function () {
-    const bridge = window.vkBridge || null;
-    if (bridge && bridge.send) {
-      // мост нужен только в ВК; ждём максимум 3 секунды и идём дальше
-      return Promise.race([
-        bridge.send('VKWebAppInit'),
-        new Promise(r => setTimeout(r, 3000))
-      ]).catch(() => {});
-    }
-    return Promise.resolve();
-  });
-}
+// ключи кэша раздельные для каждого профиля ВК
+function ckKey(k) { return window.VK_USER_ID ? (k + '@' + window.VK_USER_ID) : k; }
 
 // ---------- Аватарки ----------
 const AV_COLORS = [
@@ -204,12 +248,10 @@ function uploadAvatar(type, id, file, companyId, onDone) {
       form.method = 'POST';
       form.action = API_URL;
       form.target = frameName;
+      // в ВК — подписанные параметры вместо ключа
+      const extra = vkInApp() ? vkLaunch() : { key: KEY };
       const fields = [['action', 'setAvatar'], ['type', type], ['id', String(id)], ['dataUrl', dataUrl]];
-      if (window.VK_LAUNCH) {
-        Object.keys(window.VK_LAUNCH).forEach(k => fields.push([k, window.VK_LAUNCH[k]]));
-      } else {
-        fields.push(['key', KEY]);
-      }
+      Object.keys(extra).forEach(function (k) { fields.push([k, extra[k]]); });
       fields.forEach(pr => {
         const inp = document.createElement('input');
         inp.type = 'hidden';

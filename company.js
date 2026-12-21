@@ -37,7 +37,7 @@ function participantEditor(p, c) {
           '<option value="' + esc(f.id) + '"' + (fam && fam.id === f.id ? ' selected' : '') + '>' + esc(f.name) + '</option>').join('') +
       '</select></div>' +
     '<div class="inline">' +
-      '<button data-act="p-av" data-id="' + esc(p.id) + '" class="ghost">Загрузить аватар</button>' +
+      (p.vkId ? '' : '<button data-act="p-av" data-id="' + esc(p.id) + '" class="ghost">Загрузить аватар</button>') +
       '<button data-act="ep-save" data-id="' + esc(p.id) + '">Сохранить</button>' +
       '<button data-act="ep-cancel" class="ghost">Отмена</button>' +
     '</div>' +
@@ -114,6 +114,7 @@ function renderCompany() {
             '<span>' + esc(p.name) +
               (w !== 1 ? ' <span class="muted">вес ' + w + '</span>' : '') +
               (fam ? ' <span class="chip-sm">' + esc(fam.name) + '</span>' : '') +
+              (p.vkId ? '' : ' <span class="chip-sm chip-guest">гость</span>') +
             '</span>' +
           '</span>' +
           '<button class="icon-btn" data-act="p-edit" data-id="' + esc(p.id) + '" title="Редактировать">\u270e</button>' +
@@ -163,6 +164,10 @@ function renderCompany() {
         '</div>';
       }).join('')
     : '<div class="empty">Семей пока нет.</div>';
+
+  // удалить компанию может только её создатель
+  const dBtn = $('delete-company');
+  if (dBtn) dBtn.style.display = (!c.ownerVkId || String(c.ownerVkId) === String(window.VK_USER_ID || '')) ? '' : 'none';
 }
 
 // панель «кого назначить плательщиком вместо ушедшего»
@@ -239,7 +244,10 @@ document.body.addEventListener('click', async function (e) {
     return;
   }
 
-  if (act === 'pick-payer') {
+  if (act === 'vk-add') {
+    if (window.vkAddParticipant) window.vkAddParticipant(companyId, function () { reload(true); });
+    return;
+  } else if (act === 'pick-payer') {
     const pk = state.payerPick;
     if (!pk) return;
     state.payerPick = null;
@@ -448,6 +456,18 @@ $('create-event').addEventListener('click', async function () {
 (async function () {
   await initPage();
   if (!companyId) { setMsg('Не указан id компании', true); return; }
+  // внутри ВК: кнопка «Добавить из ВК» над строкой гостя
+  if (window.VK_USER_ID && $('new-participant')) {
+    const btnG = $('add-participant');
+    if (btnG) btnG.textContent = 'Добавить гостя';
+    const inp = $('new-participant');
+    const vkBtn = document.createElement('button');
+    vkBtn.setAttribute('data-act', 'vk-add');
+    vkBtn.textContent = 'Добавить из ВК';
+    const holder = inp.closest('.inline') || inp.closest('.frow') || inp;
+    if (holder === inp) inp.parentNode.insertBefore(vkBtn, inp);
+    else holder.parentNode.insertBefore(vkBtn, holder);
+  }
   loadAvatars(companyId).then(function () { renderCompany(); });
   await reload(false);
 })();

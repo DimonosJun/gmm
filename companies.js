@@ -11,7 +11,9 @@ function unblock() {
 function renderCompanies() {
   const box = $('company-list');
   if (!state.companies.length) {
-    box.innerHTML = '<div class="empty">Пока нет ни одной компании — создайте первую.</div>';
+    box.innerHTML = window.VK_USER_ID
+      ? '<div class="empty">Вы пока ни в одной компании. Создайте свою — или попросите родню добавить вас: они найдут вас по имени, ID или ссылке на профиль.</div>'
+      : '<div class="empty">Откройте приложение из ВК — здесь появится список ваших компаний.</div>';
     return;
   }
   box.innerHTML = state.companies.map(c =>
@@ -27,7 +29,7 @@ function renderCompanies() {
 
 // кэш рисуем мгновенно, а после — всегда перепроверяем по сети (stale-while-revalidate)
 async function loadCompanies() {
-  const entry = cacheGet('companies');
+  const entry = cacheGet(ckKey('companies'));
   if (entry) {
     state.companies = entry.v || [];
     renderCompanies();
@@ -36,7 +38,7 @@ async function loadCompanies() {
   try {
     const d = await api('getCompanies');
     state.companies = d.companies || [];
-    cacheSet('companies', state.companies);
+    cacheSet(ckKey('companies'), state.companies);
     setMsg('');
   } catch (e) {
     if (entry) setMsg('Нет связи — показаны сохранённые данные');
@@ -50,15 +52,19 @@ async function loadCompanies() {
 
 $('create-company').addEventListener('click', async function () {
   const name = $('new-company').value.trim();
-  const owner = $('new-owner').value.trim();
   if (!name) { setMsg('Введите название компании', true); return; }
-  if (!owner) { setMsg('Введите ваше имя — вы автоматически попадёте в участники', true); return; }
   setLoading(true);
   try {
-    const d = await api('createCompany', { name: name, owner: owner });
+    // создатель попадает в участники автоматически — по профилю ВК
+    const d = await api('createCompany', {
+      name: name,
+      owner: window.VK_USER_NAME || '',
+      vkName: window.VK_USER_NAME || '',
+      vkPhoto: window.VK_USER_PHOTO || ''
+    });
     if (d && d.companies) {
       state.companies = d.companies;
-      cacheSet('companies', state.companies);
+      cacheSet(ckKey('companies'), state.companies);
     }
     setMsg('');
     if (d && d.id) {
@@ -76,6 +82,12 @@ $('create-company').addEventListener('click', async function () {
 
 (async function () {
   await initPage();
+  // в ВК создатель вписывается сам собой — поле имени убираем
+  if (window.VK_USER_ID && $('new-owner')) {
+    const el = $('new-owner');
+    const holder = el.closest('.frow') || el.closest('.inline') || el;
+    holder.style.display = 'none';
+  }
   loadCompanies();
   loadAvatars('').then(function () { renderCompanies(); });
   setTimeout(unblock, 20000);

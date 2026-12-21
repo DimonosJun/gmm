@@ -214,8 +214,91 @@ body.frozen .card {
   border-color: rgba(74, 144, 217, .14);
   box-shadow: 0 2px 10px rgba(52, 94, 140, .09), 0 1px 2px rgba(52, 94, 140, .06);
 }
-body.frozen #freeze-btn {
-  background: #5f93bd;
-}
-body.frozen #freeze-btn:hover { background: #5286b0; }
 body.frozen details.sec > summary { color: #33628a; }
+
+/* ============ Шапка «Должок! ☝️» ============ */
+.app-header {
+  display: flex; align-items: center; gap: 8px;
+  margin: -12px -12px 12px; padding: 10px 12px;
+  background: rgba(255, 253, 246, .94);
+  border-bottom: 1px solid rgba(90, 140, 100, .12);
+  position: sticky; top: 0; z-index: 50;
+}
+.hdr-title {
+  flex: 1 1 auto; text-align: center;
+  font-size: 20px; font-weight: 700; color: #eaf7e6;
+  background: #2f5a3c; /* контрастная полоса за названием */
+  padding: 4px 18px; border-radius: 12px;
+  letter-spacing: .3px;
+  box-shadow: 0 2px 6px rgba(47, 90, 60, .25);
+}
+.hdr-back, .hdr-spacer { flex: 0 0 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center; }
+.hdr-back {
+  font-size: 20px; color: #2f5a3c; background: #edf4e8; border-radius: 10px;
+  text-decoration: none;
+}
+.hdr-back:hover { background: #e2edd9; text-decoration: none; }
+.hdr-user { flex: 0 0 auto; display: inline-flex; }
+
+/* ============ Снежинка фиксации: цвет = действие ============ */
+.snow-btn {
+  background: #4a90d9; color: #fff; font-size: 18px; line-height: 1;
+  padding: 10px 16px; border-radius: 12px;
+  box-shadow: 0 2px 5px rgba(74, 144, 217, .3);
+}
+.snow-btn:hover { background: #3f82c9; }
+.snow-btn.snow-green { background: #4a9e63; box-shadow: 0 2px 5px rgba(74, 158, 99, .3); }
+.snow-btn.snow-green:hover { background: #3f8a52; }
+
+/* всплывающая подсказка под иконкой */
+[data-tip] { position: relative; }
+[data-tip]:hover::after, [data-tip]:focus::after {
+  content: attr(data-tip);
+  position: absolute; top: calc(100% + 6px); right: 0;
+  background: #2f5a3c; color: #eaf7e6; font-size: 12px; font-weight: 400;
+  padding: 6px 10px; border-radius: 8px; white-space: nowrap; z-index: 60;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, .2);
+}
+
+/* ============ Модальное окно «Добавить из ВК» ============ */
+.vk-modal {
+  position: fixed; left: 0; right: 0; top: 0; bottom: 0;
+  background: rgba(30, 45, 30, .45); z-index: 100;
+  display: flex; align-items: flex-start; justify-content: center;
+  padding: 20px 12px; overflow-y: auto;
+}
+.vk-modal-card {
+  background: #fffdf6; border-radius: 14px; padding: 14px;
+  width: 100%; max-width: 480px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, .25);
+}
+.vk-modal-title { font-weight: 700; font-size: 16px; color: #234030; margin-bottom: 8px; }
+#vk-search {
+  width: 100%; padding: 10px 12px; font-size: 15px;
+  border: 1px solid #c9d6c3; border-radius: 10px; background: #fff;
+}
+#vk-search:focus {
+  outline: none; border-color: #6faf7e;
+  box-shadow: 0 0 0 3px rgba(111, 175, 126, .18);
+}
+.vk-note { font-size: 12px; color: #8fa38f; margin-top: 6px; }
+.vk-results { margin-top: 10px; max-height: 46vh; overflow-y: auto; }
+.vk-row {
+  display: flex; align-items: center; gap: 8px;
+  padding: 6px 0; border-bottom: 1px solid #e7ecdf;
+}
+.vk-row:last-child { border-bottom: none; }
+.vk-row .row-title { font-size: 14px; }
+.vk-friend-chip {
+  background: #e7f0dd; color: #3f7a4f; border-radius: 8px;
+  font-size: 11px; padding: 1px 6px;
+}
+.vk-spin { text-align: center; color: #8fa38f; padding: 10px 0; font-size: 13px; }
+
+/* ============ Пометка «гость» у участников без ВК ============ */
+.chip-guest { background: #f3ede2; color: #8a6d1a; }
+
+/* ============ Крупнее зоны нажатия на телефоне ============ */
+@media (hover: none) {
+  .icon-btn { padding: 10px 12px; }
+}
