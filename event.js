@@ -356,10 +356,9 @@ function calcSig() {
   return JSON.stringify([at, pus]);
 }
 
-// кто может ставить галочку перевода: получатель с привязанным ВК — только он,
-// без привязки — любой из компании. VK_USER_ID приходит из common.js (vk-bridge)
+// кто может ставить галочку перевода: получатель с ВК — только он сам
 function recipientVkId(t) {
-  if (!state.ev) return '';
+  if (!state.ev || !state.ev.company) return '';
   const to = String(t.to.key || '');
   let pid = '';
   if (to.indexOf('I:') === 0) {
@@ -370,8 +369,8 @@ function recipientVkId(t) {
     const fam = state.ev.company.families.find(f => String(f.id) === String(fid));
     pid = fam ? fam.payerId : '';
     if (!pid) {
-      const m = state.ev.attendees.filter(x => String(x.familyId) === String(fid));
-      const payer = m.find(x => x.isPayer) || m[0];
+      const members = state.ev.attendees.filter(x => String(x.familyId) === String(fid));
+      const payer = members.find(x => x.isPayer) || members[0];
       pid = payer ? payer.participantId : '';
     }
   }
@@ -386,7 +385,6 @@ function canToggleTransfer(t) {
   if (!me) return true;
   return vk === me;
 }
-
 
 function renderCalc() {
   const el = $('calc');
@@ -446,7 +444,14 @@ function updateFreezeUI() {
   const frozen = state.ev && state.ev.frozen;
   document.body.classList.toggle('frozen', !!frozen);
   const btn = $('freeze-btn');
-  if (btn) btn.textContent = frozen ? '❄ Отжать' : '❄ Зафиксировать';
+    if (btn) {
+    btn.textContent = '❄';
+    btn.className = frozen ? 'snow-btn snow-green' : 'snow-btn';
+    const tip = frozen ? 'Отжать — снова можно редактировать' : 'Заморозить — состав и покупки фиксируются';
+    btn.setAttribute('data-tip', tip);
+    btn.setAttribute('title', tip);
+  }
+
   const note = $('frozen-note');
   if (note) note.style.display = frozen ? 'block' : 'none';
   const ren = $('rename-event');
