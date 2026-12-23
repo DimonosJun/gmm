@@ -1,4 +1,4 @@
-/* ===== Должок! ☝️ — общий слой, v22 ===== */
+/* ===== Должок! ☝️ — общий слой, v23 ===== */
 (function () {
   'use strict';
 
@@ -189,11 +189,12 @@
   async function loadAvatars(companyId) {
     try {
       const d = await api('getAvatars', { companyId: companyId || '' });
-      if (d) {
-        avStore.company = d.company || {};
-        avStore.participant = d.participant || {};
-        avStore.event = d.event || {};
-      }
+      /* сервер возвращает карту завёрнутой в {avatars: ...} — распаковываем,
+         а на случай будущего изменения формата понимаем и плоский ответ */
+      const a = (d && d.avatars) ? d.avatars : (d || {});
+      avStore.company = a.company || {};
+      avStore.participant = a.participant || {};
+      avStore.event = a.event || {};
     } catch (e) {}
   }
 
