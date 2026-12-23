@@ -246,7 +246,10 @@ document.body.addEventListener('click', async function (e) {
   }
 
   if (act === 'vk-add') {
-    if (window.vkAddParticipant) window.vkAddParticipant(companyId, function () { reload(true); });
+    if (window.vkAddParticipant) window.vkAddParticipant(companyId, function () {
+      reload(true);
+      loadAvatars('').then(function () { renderCompany(); });
+    });
     return;
   } else if (act === 'pick-payer') {
     const pk = state.payerPick;
@@ -469,7 +472,7 @@ $('create-event').addEventListener('click', async function () {
     if (holder === inp) inp.parentNode.insertBefore(vkBtn, inp);
     else holder.parentNode.insertBefore(vkBtn, holder);
   }
-  loadAvatars(companyId).then(function () { renderCompany(); });
+  loadAvatars('').then(function () { renderCompany(); });
   await reload(false);
 })();
 window.avatarsChanged = function () { renderCompany(); };

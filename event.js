@@ -999,7 +999,7 @@ $('freeze-btn').addEventListener('click', async function () {
 (async function () {
   await initPage();
   if (!companyId || !eventId) { setMsg('Не указан id мероприятия', true); return; }
-  loadAvatars(companyId).then(function () { render(); });
+  loadAvatars('').then(function () { render(); });
   await reload(false);
   setTimeout(unblock, 20000);
 })();
