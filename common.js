@@ -1,4 +1,4 @@
-/* ===== Должок! ☝️ — общий слой, v23 ===== */
+/* ===== Должок! ☝️ — общий слой, v24 ===== */
 (function () {
   'use strict';
 
@@ -39,15 +39,13 @@
   if (window.VK_PROFILE && window.VK_USER_ID && String(window.VK_PROFILE.id) !== window.VK_USER_ID) {
     window.VK_PROFILE = null;
   }
-  /* эти глобальные переменные читает companies.js при создании компании */
-  window.VK_USER_NAME = (window.VK_PROFILE && window.VK_PROFILE.name) || '';
-  window.VK_USER_PHOTO = (window.VK_PROFILE && window.VK_PROFILE.photo) || '';
 
   let bridgeReady = null;
   function loadBridge() {
     if (bridgeReady) return bridgeReady;
     const srcs = [
       'browser.min.js?v=1', /* локальная копия из репозитория */
+      'https://unpkg.com/@vkontakte/vk-bridge@2/dist/browser.min.js',
       'https://cdn.jsdelivr.net/npm/@vkontakte/vk-bridge@2/dist/browser.min.js'
     ];
     bridgeReady = new Promise(function (resolve) {
@@ -80,42 +78,24 @@
 
   function saveProfile(p) {
     window.VK_PROFILE = p;
-    window.VK_USER_NAME = (p && p.name) || '';
-    window.VK_USER_PHOTO = (p && p.photo) || '';
     try { sessionStorage.setItem(LS_PROFILE, JSON.stringify(p)); } catch (e) {}
     updateHeaderAvatar();
   }
 
   function fetchProfile() {
     if (!window.VK_USER_ID) return;
-    if (window.VK_PROFILE && window.VK_PROFILE.photo) return;
+    /* профиль запрашиваем при каждой загрузке: ссылка на фото в ВК подписная
+       (u=...) и через день-два перестаёт открываться, кэш из sessionStorage
+       с устаревшей ссылкой показывает пустой кружок вместо фото */
     bridgeSend('VKWebAppInit', {}).then(function () {
       return bridgeSend('VKWebAppGetUserInfo', {});
     }).then(function (u) {
       if (u && (u.id || u.user_id)) {
         const photo = u.photo_200 || u.photo_100 || '';
         const name = ((u.first_name || '') + ' ' + (u.last_name || '')).trim();
-        if (name) {
-          saveProfile({ id: String(u.id || u.user_id), name: name, photo: photo });
-          repairMe(photo);
-        }
+        if (name) saveProfile({ id: String(u.id || u.user_id), name: name, photo: photo });
       }
     }).catch(function () {});
-  }
-
-  /* Самопочинка: записи, созданные до того, как клиент начал передавать
-     vkName/vkPhoto, остались в таблице с именем «Владелец» и без фото.
-     Дозаполняем их один раз на каждую смену фото профиля. */
-  function repairMe(photo) {
-    if (!window.VK_USER_ID) return;
-    try {
-      if (sessionStorage.getItem('dolzhokRepairedPhoto') === photo) return;
-      api('repairMe', { vkName: window.VK_USER_NAME || '', vkPhoto: photo })
-        .then(function () {
-          try { sessionStorage.setItem('dolzhokRepairedPhoto', photo); } catch (e) {}
-        })
-        .catch(function () {});
-    } catch (e) {}
   }
 
   /* ---------- 3. Шапка «Должок! ☝️» ---------- */
@@ -189,12 +169,11 @@
   async function loadAvatars(companyId) {
     try {
       const d = await api('getAvatars', { companyId: companyId || '' });
-      /* сервер возвращает карту завёрнутой в {avatars: ...} — распаковываем,
-         а на случай будущего изменения формата понимаем и плоский ответ */
-      const a = (d && d.avatars) ? d.avatars : (d || {});
-      avStore.company = a.company || {};
-      avStore.participant = a.participant || {};
-      avStore.event = a.event || {};
+      if (d) {
+        avStore.company = d.company || {};
+        avStore.participant = d.participant || {};
+        avStore.event = d.event || {};
+      }
     } catch (e) {}
   }
 

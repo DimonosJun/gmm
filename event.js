@@ -32,6 +32,12 @@ function cName(pid) {
   const p = state.ev.company.participants.find(x => x.id === pid);
   return p ? p.name : '?';
 }
+// фото участника из данных компании, которые уже пришли вместе с событием
+function pPhoto(pid) {
+  if (!state.ev) return '';
+  const p = state.ev.company.participants.find(x => x.id === pid);
+  return (p && p.photo) ? p.photo : '';
+}
 
 function aName(epId) {
   if (!state.ev) return '?';
@@ -433,7 +439,7 @@ function renderCalc() {
     const expr = (p.parts.length <= 1 || allZero) ? (p.sum.toLocaleString('ru-RU') + ' ₽')
       : p.parts.join(' + ') + ' = ' + p.sum.toLocaleString('ru-RU') + ' ₽';
         return '<div class="row"><span class="row-title av-wrap">' +
-      avatarHtml(avFor('participant', p.participantId), p.name, 'sm') +
+      avatarHtml(avFor('participant', p.participantId) || pPhoto(p.participantId), p.name, 'sm') +
       '<span>' + esc(p.name) + ': ' + expr + '</span></span></div>';
   }).join('');
   el.innerHTML = html;
@@ -516,7 +522,7 @@ function render() {
       aHtml += g.members.map(a => {
         let html = '<div class="row indent">' +
           '<span class="row-title av-wrap">' +
-            avatarHtml(avFor('participant', a.participantId), a.name, 'md') +
+            avatarHtml(avFor('participant', a.participantId) || pPhoto(a.participantId), a.name, 'md') +
             '<span>' + esc(a.name) +
               (a.isPayer ? ' <span class="badge">👑</span>' : '') +
               (Number(a.weight) !== 1 ? ' <span class="muted">вес ' + a.weight + '</span>' : '') +
@@ -561,7 +567,7 @@ function render() {
     '</div>' +
     g.members.map(pid =>
       '<div class="row indent">' +
-                '<span class="row-title av-wrap">' + avatarHtml(avFor('participant', pid), cName(pid), 'md') +
+                '<span class="row-title av-wrap">' + avatarHtml(avFor('participant', pid) || pPhoto(pid), cName(pid), 'md') +
           '<span>' + esc(cName(pid)) +
             (Number(av.eff[pid].weight) !== 1 ? ' <span class="muted">вес ' + av.eff[pid].weight + '</span>' : '') +
           '</span>' +
@@ -578,7 +584,7 @@ function render() {
     html += '<div class="fam-head"><span class="row-title">Без семьи</span></div>' +
       av.loose.map(pid =>
         '<div class="row indent">' +
-                  '<span class="row-title av-wrap">' + avatarHtml(avFor('participant', pid), cName(pid), 'md') +
+                  '<span class="row-title av-wrap">' + avatarHtml(avFor('participant', pid) || pPhoto(pid), cName(pid), 'md') +
           '<span>' + esc(cName(pid)) +
             (Number(av.eff[pid].weight) !== 1 ? ' <span class="muted">вес ' + av.eff[pid].weight + '</span>' : '') +
           '</span>' +
@@ -616,7 +622,7 @@ function render() {
           state.ev.attendees.some(a => a.participantId === pid)).length;
         return '<div class="row">' +
                     '<span class="row-title">' + esc(p.note || 'Без названия') +
-            ' <span class="muted av-wrap">' + avatarHtml(avFor('participant', p.buyerId), p.buyerName || '?', 'sm') +
+            ' <span class="muted av-wrap">' + avatarHtml(avFor('participant', p.buyerId) || pPhoto(p.buyerId), p.buyerName || '?', 'sm') +
             esc(p.buyerName || '?') + '</span>' +
             (notEaten ? ' <span class="chip-sm">не ели: ' + notEaten + '</span>' : '') +
           '</span>' +

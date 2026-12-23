@@ -5,6 +5,12 @@ function pName(id) {
   const p = (state.company && state.company.participants || []).find(x => x.id === id);
   return p ? p.name : '?';
 }
+// фото участника из данных компании (колонка photo листа Participants):
+// доступно сразу, не дожидаясь ответа getAvatars
+function pPhoto(id) {
+  const p = (state.company && state.company.participants || []).find(x => x.id === id);
+  return (p && p.photo) ? p.photo : '';
+}
 
 // выбор файла и загрузка аватарки (компания или участник)
 function pickAndUpload(type, id) {
@@ -110,7 +116,7 @@ function renderCompany() {
         const w = Number(p.weight) || 1;
         let html = '<div class="row">' +
           '<span class="row-title av-wrap">' +
-            avatarHtml(avFor('participant', p.id), p.name, 'md') +
+            avatarHtml(avFor('participant', p.id) || pPhoto(p.id), p.name, 'md') +
             '<span>' + esc(p.name) +
               (!p.vkId ? ' <span class="chip-sm guest-chip">гость</span>' : '') +
               (w !== 1 ? ' <span class="muted">вес ' + w + '</span>' : '') +
@@ -156,7 +162,7 @@ function renderCompany() {
         return '<div class="subcard">' + head +
           '<div class="chips">' +
             f.members.map(id =>
-              '<span class="chip">' + avatarHtml(avFor('participant', id), pName(id), 'sm') + esc(pName(id)) +
+              '<span class="chip">' + avatarHtml(avFor('participant', id) || pPhoto(id), pName(id), 'sm') + esc(pName(id)) +
               '<button class="chip-x" data-act="rm-member" data-fid="' + esc(f.id) + '" data-id="' + esc(id) + '">\u2715</button></span>'
             ).join('') +
             (f.members.length ? '' : '<span class="muted">пусто</span>') +
@@ -182,7 +188,7 @@ function payerChooser(f) {
     '<div class="chips">' +
       candidates.map(id =>
         '<button class="chip chip-btn" data-act="pick-payer" data-id="' + esc(id) + '">' +
-          avatarHtml(avFor('participant', id), pName(id), 'sm') + esc(pName(id)) + '</button>').join('') +
+          avatarHtml(avFor('participant', id) || pPhoto(id), pName(id), 'sm') + esc(pName(id)) + '</button>').join('') +
       '<button class="chip chip-btn ghost-chip" data-act="pick-cancel">Отмена</button>' +
     '</div>' +
   '</div>';
