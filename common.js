@@ -1,10 +1,10 @@
-/* ===== Должок! ☝️ — общий слой, v20 ===== */
+/* ===== Должок! ☝️ — общий слой, v21 ===== */
 (function () {
   'use strict';
 
-  /* ---------- Настройки: впишите те же значения, что были в вашем прежнем common.js ---------- */
+  /* ---------- Настройки ---------- */
   const API_URL = 'https://script.google.com/macros/s/AKfycbyecXZ0Ju21AVyPMb5ldX_XbeKULK1S_KdLopKokDYHIQHygOtbBYaZIZIzs_Q6jI0ETQ/exec';
-  const KEY = 'posidelki-2026-secret'; // можно оставить пустым, если в настройках приложения задан защищённый ключ и в приложении есть sign
+  const KEY = 'posidelki-2026-secret';
 
   const LS_LAUNCH = 'dolzhokVkLaunch';
   const LS_PROFILE = 'dolzhokVkProfile';
@@ -40,10 +40,12 @@
     window.VK_PROFILE = null;
   }
 
+  /* Мост: сначала локальная копия из репозитория, CDN — только как запасной путь */
   let bridgeReady = null;
   function loadBridge() {
     if (bridgeReady) return bridgeReady;
     const srcs = [
+      'browser.min.js?v=1',
       'https://unpkg.com/@vkontakte/vk-bridge@2/dist/browser.min.js',
       'https://cdn.jsdelivr.net/npm/@vkontakte/vk-bridge@2/dist/browser.min.js'
     ];
@@ -107,8 +109,10 @@
     }
     return '<span class="av-letter">' + esc(initialsFor(p && p.name)) + '</span>';
   }
+  /* v21: страховка — если картинку уже убрали из DOM, молча выходим, не роняя страницу */
   window.__mePhotoFail = function (img) {
-    const box = img.parentNode;
+    const box = img && img.parentNode;
+    if (!box) return;
     const sp = document.createElement('span');
     sp.className = 'av-letter';
     sp.textContent = initialsFor(window.VK_PROFILE && window.VK_PROFILE.name);
@@ -150,8 +154,10 @@
     }
     return '<span class="' + cls + '"><span class="av-letter">' + letter + '</span></span>';
   }
+  /* v21: та же страховка, что и в шапке */
   window.__avImgFail = function (img) {
-    const box = img.parentNode;
+    const box = img && img.parentNode;
+    if (!box) return;
     img.remove();
     const sp = document.createElement('span');
     sp.className = 'av-letter';
@@ -195,7 +201,8 @@
     } else if (window.VK_USER_ID) {
       out.vk_user_id = window.VK_USER_ID;
     }
-    if (!window.VK_SIGN_PARAMS && KEY && KEY.indexOf('\u0412\u0410\u0428') !== 0) out.key = KEY;
+    /* v21: ключ уходит в КАЖДОМ запросе — сервер принимает его как запасной вход */
+    if (KEY && KEY.indexOf('ВАШ') !== 0) out.key = KEY;
     return out;
   }
 
@@ -211,7 +218,7 @@
       const auth = authParams();
       Object.keys(auth).forEach(function (k) { q.push(encodeURIComponent(k) + '=' + encodeURIComponent(auth[k])); });
       q.push('callback=' + cb);
-      const timer = setTimeout(function () { cleanup(); reject(new Error('\u041d\u0435\u0442 \u0441\u0432\u044f\u0437\u0438 \u0441 \u0441\u0435\u0440\u0432\u0435\u0440\u043e\u043c')); }, 25000);
+      const timer = setTimeout(function () { cleanup(); reject(new Error('Нет связи с сервером')); }, 25000);
       function cleanup() {
         clearTimeout(timer);
         try { delete window[cb]; } catch (e) { window[cb] = undefined; }
@@ -221,7 +228,7 @@
         cleanup();
         if (d && d.error) reject(new Error(d.error)); else resolve(d);
       };
-      s.onerror = function () { cleanup(); reject(new Error('\u041d\u0435\u0442 \u0441\u0432\u044f\u0437\u0438 \u0441 \u0441\u0435\u0440\u0432\u0435\u0440\u043e\u043c')); };
+      s.onerror = function () { cleanup(); reject(new Error('Нет связи с сервером')); };
       s.src = API_URL + '?' + q.join('&');
       (document.head || document.body).appendChild(s);
     });
@@ -266,7 +273,7 @@
           done = true;
           window.removeEventListener('message', onMsg);
           fr.remove();
-          resolve(null); // не блокируем интерфейс: страницы перерисуют данные сами
+          resolve(null);
         }
       }, 20000);
       document.body.appendChild(form);
@@ -350,7 +357,7 @@
   async function initPage() {
     injectStyles();
     buildHeader();
-    fetchProfile(); // имя и фото приходят фоном, страницы не ждут
+    fetchProfile();
   }
 
   window.api = api;
