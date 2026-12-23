@@ -40,12 +40,11 @@
     window.VK_PROFILE = null;
   }
 
-  /* Мост: сначала локальная копия из репозитория, CDN — только как запасной путь */
   let bridgeReady = null;
   function loadBridge() {
     if (bridgeReady) return bridgeReady;
     const srcs = [
-      'browser.min.js?v=1',
+      'browser.min.js?v=1', /* локальная копия из репозитория */
       'https://unpkg.com/@vkontakte/vk-bridge@2/dist/browser.min.js',
       'https://cdn.jsdelivr.net/npm/@vkontakte/vk-bridge@2/dist/browser.min.js'
     ];
@@ -99,7 +98,9 @@
 
   /* ---------- 3. Шапка «Должок! ☝️» ---------- */
   function initialsFor(name) {
-    const n = (name || '').trim();
+    /* name может прийти не строкой (число и т.п.) — приводим честно */
+    const s = (name === undefined || name === null) ? '' : String(name);
+    const n = s.trim();
     return n ? n.charAt(0).toUpperCase() : '?';
   }
   function meAvatarHtml() {
@@ -109,7 +110,6 @@
     }
     return '<span class="av-letter">' + esc(initialsFor(p && p.name)) + '</span>';
   }
-  /* v21: страховка — если картинку уже убрали из DOM, молча выходим, не роняя страницу */
   window.__mePhotoFail = function (img) {
     const box = img && img.parentNode;
     if (!box) return;
@@ -127,7 +127,7 @@
     h.className = 'app-header';
     h.innerHTML =
       (isIndex ? '<span class="app-spacer"></span>' : '<button class="app-back" type="button" title="Назад">\u2190</button>') +
-      '<span class="app-title">\u0414\u043e\u043b\u0436\u043e\u043a! \u261d\ufe0f</span>' +
+      '<span class="app-title">Должок! ☝️</span>' +
       '<span class="app-avatar" id="vk-me">' + meAvatarHtml() + '</span>';
     document.body.insertBefore(h, document.body.firstChild);
     const back = h.querySelector('.app-back');
@@ -154,7 +154,6 @@
     }
     return '<span class="' + cls + '"><span class="av-letter">' + letter + '</span></span>';
   }
-  /* v21: та же страховка, что и в шапке */
   window.__avImgFail = function (img) {
     const box = img && img.parentNode;
     if (!box) return;
@@ -201,8 +200,9 @@
     } else if (window.VK_USER_ID) {
       out.vk_user_id = window.VK_USER_ID;
     }
-    /* v21: ключ уходит в КАЖДОМ запросе — сервер принимает его как запасной вход */
-    if (KEY && KEY.indexOf('ВАШ') !== 0) out.key = KEY;
+    /* ключ идёт ВСЕГДА, а не только при отсутствии подписи:
+       это запасной вход, если подпись не сошлась на сервере */
+    if (KEY) out.key = KEY;
     return out;
   }
 
@@ -273,7 +273,7 @@
           done = true;
           window.removeEventListener('message', onMsg);
           fr.remove();
-          resolve(null);
+          resolve(null); // не блокируем интерфейс: страницы перерисуют данные сами
         }
       }, 20000);
       document.body.appendChild(form);
@@ -357,7 +357,7 @@
   async function initPage() {
     injectStyles();
     buildHeader();
-    fetchProfile();
+    fetchProfile(); // имя и фото приходят фоном, страницы не ждут
   }
 
   window.api = api;
