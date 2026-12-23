@@ -1,3 +1,5 @@
+/* companies.js v22: перед созданием компании дожидаемся профиля ВК,
+   если имя ещё не пришло из кэша или моста */
 let ready = false;
 const state = { companies: [] };
 
@@ -65,6 +67,11 @@ async function createCompany() {
   const nameEl = $('new-company');
   const name = (nameEl ? nameEl.value : '').trim();
   if (!name) { setMsg('Введите название компании', true); return; }
+  /* свежая сессия: профиль мог ещё не успеть прийти из ВК — дождёмся,
+     чтобы записать настоящее имя, а не «Владелец» */
+  if (!window.VK_USER_NAME && window.whenProfileReady) {
+    try { await window.whenProfileReady; } catch (e) {}
+  }
   setLoading(true);
   try {
     const d = await api('createCompany', {

@@ -1,4 +1,4 @@
-/* ===== Должок! ☝️ — общий слой, v24 ===== */
+/* ===== Должок! ☝️ — общий слой, v25 ===== */
 (function () {
   'use strict';
 
@@ -39,13 +39,24 @@
   if (window.VK_PROFILE && window.VK_USER_ID && String(window.VK_PROFILE.id) !== window.VK_USER_ID) {
     window.VK_PROFILE = null;
   }
+  /* эти глобальные переменные читают страницы при создании компаний */
+  window.VK_USER_NAME = (window.VK_PROFILE && window.VK_PROFILE.name) || '';
+  window.VK_USER_PHOTO = (window.VK_PROFILE && window.VK_PROFILE.photo) || '';
+
+  /* обещание готовности профиля: страницы ждут его перед отправкой имени,
+     чтобы не записать в таблицу «Владелец» вместо настоящего имени */
+  let profileReadyResolve = null;
+  window.whenProfileReady = new Promise(function (resolve) { profileReadyResolve = resolve; });
+  window.__profileReady = function (p) {
+    if (profileReadyResolve) { profileReadyResolve(p || null); profileReadyResolve = null; }
+  };
+  if (window.VK_USER_NAME) window.__profileReady(window.VK_PROFILE);
 
   let bridgeReady = null;
   function loadBridge() {
     if (bridgeReady) return bridgeReady;
     const srcs = [
       'browser.min.js?v=1', /* локальная копия из репозитория */
-      'https://unpkg.com/@vkontakte/vk-bridge@2/dist/browser.min.js',
       'https://cdn.jsdelivr.net/npm/@vkontakte/vk-bridge@2/dist/browser.min.js'
     ];
     bridgeReady = new Promise(function (resolve) {
@@ -78,29 +89,50 @@
 
   function saveProfile(p) {
     window.VK_PROFILE = p;
+    window.VK_USER_NAME = (p && p.name) || '';
+    window.VK_USER_PHOTO = (p && p.photo) || '';
     try { sessionStorage.setItem(LS_PROFILE, JSON.stringify(p)); } catch (e) {}
     updateHeaderAvatar();
   }
 
   function fetchProfile() {
-    if (!window.VK_USER_ID) return;
+    if (!window.VK_USER_ID) { window.__profileReady(null); return; }
     /* профиль запрашиваем при каждой загрузке: ссылка на фото в ВК подписная
-       (u=...) и через день-два перестаёт открываться, кэш из sessionStorage
-       с устаревшей ссылкой показывает пустой кружок вместо фото */
+       (u=...) и через день-два перестаёт открываться — кэш со старой ссылкой
+       показывал пустой кружок вместо фото */
     bridgeSend('VKWebAppInit', {}).then(function () {
       return bridgeSend('VKWebAppGetUserInfo', {});
     }).then(function (u) {
       if (u && (u.id || u.user_id)) {
         const photo = u.photo_200 || u.photo_100 || '';
         const name = ((u.first_name || '') + ' ' + (u.last_name || '')).trim();
-        if (name) saveProfile({ id: String(u.id || u.user_id), name: name, photo: photo });
+        if (name) {
+          saveProfile({ id: String(u.id || u.user_id), name: name, photo: photo });
+          repairMe(photo);
+        }
       }
-    }).catch(function () {});
+    }).catch(function () {}).then(function () {
+      window.__profileReady(window.VK_PROFILE); /* гарантированно снимаем ожидание */
+    });
+  }
+
+  /* Самопочинка: записи, созданные до того, как клиент начал передавать
+     vkName/vkPhoto, остались с именем «Владелец» и без фото. Дозаполняем их
+     один раз на каждую смену фото профиля. */
+  function repairMe(photo) {
+    if (!window.VK_USER_ID) return;
+    try {
+      if (sessionStorage.getItem('dolzhokRepairedPhoto') === photo) return;
+      api('repairMe', { vkName: window.VK_USER_NAME || '', vkPhoto: photo })
+        .then(function () {
+          try { sessionStorage.setItem('dolzhokRepairedPhoto', photo); } catch (e) {}
+        })
+        .catch(function () {});
+    } catch (e) {}
   }
 
   /* ---------- 3. Шапка «Должок! ☝️» ---------- */
   function initialsFor(name) {
-    /* name может прийти не строкой (число и т.п.) — приводим честно */
     const s = (name === undefined || name === null) ? '' : String(name);
     const n = s.trim();
     return n ? n.charAt(0).toUpperCase() : '?';
@@ -169,11 +201,10 @@
   async function loadAvatars(companyId) {
     try {
       const d = await api('getAvatars', { companyId: companyId || '' });
-      if (d) {
-        avStore.company = d.company || {};
-        avStore.participant = d.participant || {};
-        avStore.event = d.event || {};
-      }
+      const a = (d && d.avatars) ? d.avatars : (d || {});
+      avStore.company = a.company || {};
+      avStore.participant = a.participant || {};
+      avStore.event = a.event || {};
     } catch (e) {}
   }
 
@@ -202,8 +233,7 @@
     } else if (window.VK_USER_ID) {
       out.vk_user_id = window.VK_USER_ID;
     }
-    /* ключ идёт ВСЕГДА, а не только при отсутствии подписи:
-       это запасной вход, если подпись не сошлась на сервере */
+    /* ключ идёт ВСЕГДА: запасной вход, если подпись не сошлась на сервере */
     if (KEY) out.key = KEY;
     return out;
   }
@@ -275,7 +305,7 @@
           done = true;
           window.removeEventListener('message', onMsg);
           fr.remove();
-          resolve(null); // не блокируем интерфейс: страницы перерисуют данные сами
+          resolve(null);
         }
       }, 20000);
       document.body.appendChild(form);
@@ -359,7 +389,7 @@
   async function initPage() {
     injectStyles();
     buildHeader();
-    fetchProfile(); // имя и фото приходят фоном, страницы не ждут
+    fetchProfile(); // имя и фото приходят фоном, но страницы умеют дожидаться (whenProfileReady)
   }
 
   window.api = api;
