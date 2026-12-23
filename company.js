@@ -37,7 +37,7 @@ function participantEditor(p, c) {
           '<option value="' + esc(f.id) + '"' + (fam && fam.id === f.id ? ' selected' : '') + '>' + esc(f.name) + '</option>').join('') +
       '</select></div>' +
     '<div class="inline">' +
-      (p.vkId ? '' : '<button data-act="p-av" data-id="' + esc(p.id) + '" class="ghost">Загрузить аватар</button>') +
+      (p.vkId && p.photo ? '' : '<button data-act="p-av" data-id="' + esc(p.id) + '" class="ghost">Загрузить аватар</button>') +
       '<button data-act="ep-save" data-id="' + esc(p.id) + '">Сохранить</button>' +
       '<button data-act="ep-cancel" class="ghost">Отмена</button>' +
     '</div>' +
@@ -115,7 +115,6 @@ function renderCompany() {
               (!p.vkId ? ' <span class="chip-sm guest-chip">гость</span>' : '') +
               (w !== 1 ? ' <span class="muted">вес ' + w + '</span>' : '') +
               (fam ? ' <span class="chip-sm">' + esc(fam.name) + '</span>' : '') +
-              (p.vkId ? '' : ' <span class="chip-sm chip-guest">гость</span>') +
             '</span>' +
           '</span>' +
           '<button class="icon-btn" data-act="p-edit" data-id="' + esc(p.id) + '" title="Редактировать">\u270e</button>' +
@@ -140,12 +139,11 @@ function renderCompany() {
                 f.members.map(id =>
                   '<option value="' + esc(id) + '"' + (f.payerId === id ? ' selected' : '') + '>\ud83d\udc51 ' + esc(pName(id)) + '</option>').join('') +
               '</select></div>' +
-    '<div class="inline">' +
-      (p.vkId && p.photo ? '' : '<button data-act="p-av" data-id="' + esc(p.id) + '" class="ghost">Загрузить аватар</button>') +
-      '<button data-act="ep-save" data-id="' + esc(p.id) + '">Сохранить</button>' +
-      '<button data-act="ep-cancel" class="ghost">Отмена</button>' +
-    '</div>'
-</div>';
+            '<div class="inline">' +
+              '<button data-act="fe-save" data-fid="' + esc(f.id) + '">Сохранить</button>' +
+              '<button data-act="fe-cancel" class="ghost">Отмена</button>' +
+            '</div>' +
+          '</div>';
         } else {
           head = '<div class="row">' +
             '<span class="row-title">\ud83d\udcda ' + esc(f.name) +
