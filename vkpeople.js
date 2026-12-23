@@ -1,4 +1,9 @@
-/* ===== Должок! — «Добавить участника из ВК», v3 ===== */
+/* ===== Должок! — «Добавить участника из ВК», v4 =====
+   Кнопку на странице рисует company.js (data-act="vk-add"). Этот скрипт:
+   - даёт ей window.vkAddParticipant(companyId, cb);
+   - подстраховкой рисует свою кнопку, только если за 6 секунд
+     кнопка company.js так и не появилась — чтобы кнопка была ровно одна.
+*/
 (function () {
   'use strict';
 
@@ -7,72 +12,34 @@
 
   const companyId = new URLSearchParams(location.search).get('id') || '';
 
-  /* ---------- кнопка: сначала ищем существующую «из ВК», иначе создаём ---------- */
-  function findVkButton() {
-    const guest = document.getElementById('add-participant');
-    const btns = Array.prototype.slice.call(document.querySelectorAll('button'));
-    for (let i = 0; i < btns.length; i++) {
-      const b = btns[i];
-      if (b === guest) continue;
-      const t = (b.textContent || '').trim();
-      if (/из\s*ВК/i.test(t)) return b;
-    }
-    return null;
-  }
-
-  function wireVkButton(btn) {
-    if (btn.dataset.vkpWired) return;
-    btn.dataset.vkpWired = '1';
-    btn.type = 'button';
-    try { btn.onclick = null; } catch (e) {}
-    try { btn.removeAttribute('onclick'); } catch (e) {}
-    btn.addEventListener('click', openPicker);
-  }
-
-  function ensureButton() {
-    const addBtn = document.getElementById('add-participant');
+    /* ---------- оформление гостевой формы (без своей кнопки) ---------- */
+  function styleGuestArea() {
     const inp = document.getElementById('new-participant');
-    if (!window.VK_USER_ID) return; // вне ВК кнопки нет — только гости
-
-    const existing = findVkButton();
-    if (existing) {
-      /* маленькая кнопка из разметки — она и остаётся единственной,
-         старый (сломанный) обработчик снимаем и вешаем рабочий */
-      wireVkButton(existing);
-    } else if (addBtn) {
-      const form = addBtn.closest('.inline') || addBtn.parentNode;
-      const btn = document.createElement('button');
-      btn.id = 'vk-add-btn';
-      btn.dataset.vkpWired = '1';
-      btn.type = 'button';
-      btn.textContent = '+Добавить из ВК';
-      form.parentNode.insertBefore(btn, form);
-      btn.addEventListener('click', openPicker);
-    }
-
     if (inp) {
-      inp.placeholder = 'Имя гостя — у него нет ВК';
+      inp.placeholder = '\u0418\u043c\u044f \u0433\u043e\u0441\u0442\u044f \u2014 \u0443 \u043d\u0435\u0433\u043e \u043d\u0435\u0442 \u0412\u041a';
       inp.classList.add('guest-sec');
       if (inp.parentNode) inp.parentNode.classList.add('guest-form');
     }
-    if (addBtn) {
-      addBtn.classList.add('guest-sec', 'ghost');
-    }
   }
 
-  /* сторож: если кнопка появляется позже (динамическая отрисовка),
-     ещё несколько секунд подхватываем её */
-  let wiringTries = 0;
-  (function watchButton() {
-    if (wiringTries++ > 24) return;
-    if (window.VK_USER_ID) {
-      const b = findVkButton();
-      if (b) wireVkButton(b);
-    }
-    setTimeout(watchButton, 250);
-  })();
+  /* ---------- запасная кнопка: только если кнопка company.js не появилась ---------- */
+  function makeFallbackButton() {
+    if (document.getElementById('vk-add-btn')) return;
+    const addBtn = document.getElementById('add-participant');
+    if (!addBtn) return;
+    if (!window.VK_USER_ID) return; // вне ВК кнопки нет — только гости
+    if (document.querySelector('[data-act="vk-add"]')) return;
 
-  /* ---------- токен ВК ---------- */
+    const form = addBtn.closest('.inline') || addBtn.parentNode;
+    const btn = document.createElement('button');
+    btn.id = 'vk-add-btn';
+    btn.type = 'button';
+    btn.textContent = '\u0414\u043e\u0431\u0430\u0432\u0438\u0442\u044c \u0438\u0437 \u0412\u041a';
+    form.parentNode.insertBefore(btn, form);
+    btn.addEventListener('click', openPicker);
+  }
+
+/* ---------- токен ВК ---------- */
   let tokenCache = null;
   try { tokenCache = JSON.parse(sessionStorage.getItem('dolzhokVkToken') || 'null'); } catch (e) {}
 
@@ -81,7 +48,7 @@
       return Promise.resolve(tokenCache.token);
     }
     return bridgeSend('VKWebAppGetAuthToken', { app_id: APP_ID, scope: 'friends' }).then(function (r) {
-      if (!r || !r.access_token) throw new Error('Доступ к ВК не получен');
+      if (!r || !r.access_token) throw new Error('\u0414\u043e\u0441\u0442\u0443\u043f \u043a \u0412\u041a \u043d\u0435 \u043f\u043e\u043b\u0443\u0447\u0435\u043d');
       tokenCache = { token: r.access_token, t: Date.now() };
       try { sessionStorage.setItem('dolzhokVkToken', JSON.stringify(tokenCache)); } catch (e) {}
       return tokenCache.token;
@@ -99,7 +66,7 @@
       return bridgeSend('VKWebAppCallAPIMethod', { method: method, params: p }).then(function (r) {
         if (r && r.error) {
           if (r.error.error_code === 15) return null; // у пользователя закрыт профиль — пропускаем
-          throw new Error(r.error.error_msg || 'Ошибка ВК');
+          throw new Error(r.error.error_msg || '\u041e\u0448\u0438\u0431\u043a\u0430 \u0412\u041a');
         }
         return r;
       });
@@ -138,10 +105,10 @@
     ov.className = 'vkp-overlay';
     ov.innerHTML =
       '<div class="vkp-modal">' +
-        '<div class="vkp-head">Добавить участника из ВК<span class="vkp-x">✕</span></div>' +
-        '<input class="vkp-search" placeholder="Имя, ID или ссылка на профиль">' +
-        '<div class="vkp-results"><div class="vkp-hint">Введите имя или ссылку на профиль. ' +
-        'Совпадения из друзей поднимутся вверх.</div></div>' +
+        '<div class="vkp-head">\u0414\u043e\u0431\u0430\u0432\u0438\u0442\u044c \u0443\u0447\u0430\u0441\u0442\u043d\u0438\u043a\u0430 \u0438\u0437 \u0412\u041a<span class="vkp-x">\u2715</span></div>' +
+        '<input class="vkp-search" placeholder="\u0418\u043c\u044f, ID \u0438\u043b\u0438 \u0441\u0441\u044b\u043b\u043a\u0430 \u043d\u0430 \u043f\u0440\u043e\u0444\u0438\u043b\u044c">' +
+        '<div class="vkp-results"><div class="vkp-hint">\u0412\u0432\u0435\u0434\u0438\u0442\u0435 \u0438\u043c\u044f \u0438\u043b\u0438 \u0441\u0441\u044b\u043b\u043a\u0443 \u043d\u0430 \u043f\u0440\u043e\u0444\u0438\u043b\u044c. ' +
+        '\u0421\u043e\u0432\u043f\u0430\u0434\u0435\u043d\u0438\u044f \u0438\u0437 \u0434\u0440\u0443\u0437\u0435\u0439 \u043f\u043e\u0434\u043d\u0438\u043c\u0443\u0442\u0441\u044f \u0432\u0432\u0435\u0440\u0445.</div></div>' +
       '</div>';
     document.body.appendChild(ov);
     ov.addEventListener('click', function (e) {
@@ -165,12 +132,12 @@
     ov.style.display = 'flex';
     ov.querySelector('.vkp-search').value = '';
     ov.querySelector('.vkp-results').innerHTML =
-      '<div class="vkp-hint">Загружаем друзей…</div>';
+      '<div class="vkp-hint">\u0417\u0430\u0433\u0440\u0443\u0436\u0430\u0435\u043c \u0434\u0440\u0443\u0437\u0435\u0439\u2026</div>';
     loadFriends().then(function (f) {
       if (!modal) return;
       modal.querySelector('.vkp-results').innerHTML =
         (f.length ? renderRows(f, friendSet(f)) :
-          '<div class="vkp-hint">Напишите имя, ID или ссылку на профиль.</div>');
+          '<div class="vkp-hint">\u041d\u0430\u043f\u0438\u0448\u0438\u0442\u0435 \u0438\u043c\u044f, ID \u0438\u043b\u0438 \u0441\u0441\u044b\u043b\u043a\u0443 \u043d\u0430 \u043f\u0440\u043e\u0444\u0438\u043b\u044c.</div>');
     }).catch(function (e) {
       if (modal) modal.querySelector('.vkp-results').innerHTML =
         '<div class="vkp-empty">' + esc(e.message) + '</div>';
@@ -194,7 +161,7 @@
       const av = photo
         ? '<span class="avatar av-md vkp-av" data-letter="' + letter + '"><img src="' + esc(photo) + '" alt="" onerror="window.__avImgFail && window.__avImgFail(this)"></span>'
         : '<span class="avatar av-md vkp-av"><span class="av-letter">' + letter + '</span></span>';
-      const friendMark = fset && fset[String(u.id)] ? ' <span class="chip-sm">друг</span>' : '';
+      const friendMark = fset && fset[String(u.id)] ? ' <span class="chip-sm">\u0434\u0440\u0443\u0433</span>' : '';
       return '<div class="vkp-row" data-uid="' + esc(u.id) + '" data-name="' + esc(name) + '" data-photo="' + esc(photo) + '">' +
         av + '<span>' + esc(name) + friendMark + '</span></div>';
     }).join('');
@@ -205,7 +172,7 @@
     const box = modal.querySelector('.vkp-results');
     const query = (q || '').trim();
     if (!query) return;
-    box.innerHTML = '<div class="vkp-hint">Ищем…</div>';
+    box.innerHTML = '<div class="vkp-hint">\u0418\u0449\u0435\u043c\u2026</div>';
     let list = [];
     try {
       const parsed = parseQuery(query);
@@ -235,7 +202,7 @@
     });
     box.innerHTML = merged.length
       ? renderRows(merged, fset)
-      : '<div class="vkp-empty">Не нашлось. Попробуйте ID или ссылку на профиль.</div>';
+      : '<div class="vkp-empty">\u041d\u0435 \u043d\u0430\u0448\u043b\u043e\u0441\u044c. \u041f\u043e\u043f\u0440\u043e\u0431\u0443\u0439\u0442\u0435 ID \u0438\u043b\u0438 \u0441\u0441\u044b\u043b\u043a\u0443 \u043d\u0430 \u043f\u0440\u043e\u0444\u0438\u043b\u044c.</div>';
   }
 
   function addPerson(row) {
@@ -243,10 +210,14 @@
     const name = row.getAttribute('data-name');
     const photo = row.getAttribute('data-photo');
     if (!id || !name) return;
-    if (!window.confirm('Добавить «' + name + '» участником компании? Уведомлений ему не придёт.')) return;
+    if (!window.confirm('\u0414\u043e\u0431\u0430\u0432\u0438\u0442\u044c \u00ab' + name + '\u00bb \u0443\u0447\u0430\u0441\u0442\u043d\u0438\u043a\u043e\u043c \u043a\u043e\u043c\u043f\u0430\u043d\u0438\u0438? \u0423\u0432\u0435\u0434\u043e\u043c\u043b\u0435\u043d\u0438\u0439 \u0435\u043c\u0443 \u043d\u0435 \u043f\u0440\u0438\u0434\u0451\u0442.')) return;
     api('addParticipant', { companyId: companyId, name: name, vkId: String(id), photo: photo })
-      .then(function () { closeModal(); location.reload(); })
-      .catch(function (e) { alert('Ошибка: ' + e.message); });
+      .then(function () {
+        closeModal();
+        if (typeof window.__vkAddCb === 'function') { const cb = window.__vkAddCb; window.__vkAddCb = null; cb(); }
+        else location.reload();
+      })
+      .catch(function (e) { alert('\u041e\u0448\u0438\u0431\u043a\u0430: ' + e.message); });
   }
 
   document.addEventListener('click', function (e) {
@@ -279,17 +250,32 @@
     document.head.appendChild(st);
   }
 
-  injectVkpStyles();
-
-  /* глобальные имена — на случай, если в разметке кнопка вызывает функцию через onclick */
-  window.vkAddFromVK = openPicker;
-  window.openVkPicker = openPicker;
-  window.vkPeopleOpenPicker = openPicker;
+  /* ---------- то, чего ждёт company.js ---------- */
+  window.vkAddParticipant = function (companyIdArg, cb) {
+    window.__vkAddCb = cb || null;
+    openPicker();
+  };
   window.openPicker = openPicker;
+  window.vkPeopleOpenPicker = openPicker;
+  window.vkAddFromVK = openPicker;
 
+  injectVkpStyles();
+  // сторож: ждём кнопку company.js до 6 секунд; не дождались — рисуем свою запасную
+  function watchButton() {
+    let tries = 0;
+    const timer = setInterval(function () {
+      tries++;
+      if (document.querySelector('[data-act="vk-add"]')) { clearInterval(timer); styleGuestArea(); return; }
+      if (tries >= 12) {
+        clearInterval(timer);
+        styleGuestArea();
+        if (window.VK_USER_ID) makeFallbackButton();
+      }
+    }, 500);
+  }
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', ensureButton);
+    document.addEventListener('DOMContentLoaded', watchButton);
   } else {
-    ensureButton();
+    watchButton();
   }
 })();
