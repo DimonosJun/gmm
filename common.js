@@ -1,317 +1,367 @@
-const API_URL = 'https://script.google.com/macros/s/AKfycbyecXZ0Ju21AVyPMb5ldX_XbeKULK1S_KdLopKokDYHIQHygOtbBYaZIZIzs_Q6jI0ETQ/exec';
-const KEY = 'posidelki-2026-secret';
-const CACHE_TTL = 60000;
+/* ===== Должок! ☝️ — общий слой, v20 ===== */
+(function () {
+  'use strict';
 
-function $(id) { return document.getElementById(id); }
+  /* ---------- Настройки: впишите те же значения, что были в вашем прежнем common.js ---------- */
+  const API_URL = 'ВСТАВЬТЕ_АДРЕС_ДЕПЛОЯ_APPS_SCRIPT';
+  const KEY = 'ВАШ_СТАРЫЙ_КЛИЕНТСКИЙ_КЛЮЧ'; // можно оставить пустым, если в настройках приложения задан защищённый ключ и в приложении есть sign
 
-function esc(s) {
-  return String(s == null ? '' : s)
-    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-}
+  const LS_LAUNCH = 'dolzhokVkLaunch';
+  const LS_PROFILE = 'dolzhokVkProfile';
 
-function fmt(n) {
-  const v = Math.round(n * 100) / 100;
-  return (Number.isInteger(v) ? v : v.toFixed(2)) + ' ₽';
-}
-
-function setMsg(t, isErr) {
-  const m = $('msg');
-  if (!m) return;
-  m.textContent = t || '';
-  m.className = isErr ? 'msg err' : 'msg';
-}
-
-function setLoading(on) {
-  const l = $('loading');
-  if (l) l.style.display = on ? 'inline' : 'none';
-}
-
-// ---------- Параметры запуска ВК ----------
-// ВК дописывает vk_*-параметры и подпись (sign) к адресу приложения.
-// Они могут оказаться и в query (?...), и в hash (#...) — собираем из всего адреса.
-function vkParseLP() {
-  const out = {};
-  const href = String(window.location.href || '');
-  const re = /(?:^|[?&#])(vk_[a-z_]+|sign)=([^&#]*)/g;
-  let m;
-  while ((m = re.exec(href)) !== null) {
-    try { out[m[1]] = decodeURIComponent(m[2].replace(/\+/g, ' ')); }
-    catch (e) { out[m[1]] = m[2]; }
-  }
-  return out;
-}
-const VK_LP = vkParseLP();
-window.VK_LP = VK_LP;
-window.VK_USER_ID = String(VK_LP.vk_user_id || '');
-window.VK_IN_VK = !!(VK_LP.vk_app_id || VK_LP.sign || VK_LP.vk_user_id);
-window.VK_USER_NAME = '';
-window.VK_USER_PHOTO = '';
-
-// ---------- JSONP-транспорт (обходит CORS) ----------
-let cbCounter = 0;
-
-function api(action, params = {}) {
-  return new Promise((resolve, reject) => {
-    const cb = 'pkcb' + Date.now().toString(36) + (cbCounter++);
-    // каждый запрос несёт vk_*-параметры и подпись; ключ остаётся для запуска вне ВК
-    const q = new URLSearchParams(Object.assign({ key: KEY, action: action }, VK_LP, params));
-    q.set('callback', cb); // без этого сервер отдаёт голый JSON — браузер его не исполняет
-    q.set('_', Date.now().toString(36) + Math.random().toString(36).slice(2)); // ломает кэш Google
-    const s = document.createElement('script');
-    const timer = setTimeout(() => { cleanup(); reject(new Error('Не дождался ответа')); }, 30000);
-    function cleanup() {
-      clearTimeout(timer);
-      try { delete window[cb]; } catch (e) { window[cb] = undefined; }
-      if (s.parentNode) s.parentNode.removeChild(s);
+  /* ---------- 1. Параметры запуска ВК: из URL или из sessionStorage ---------- */
+  function collectVkParams() {
+    const out = {};
+    const re = /(?:^|[?&#])(vk_[a-z_]+|sign)=([^&#]+)/gi;
+    let m;
+    while ((m = re.exec(location.href)) !== null) {
+      try { out[m[1]] = decodeURIComponent(m[2]); } catch (e) { out[m[1]] = m[2]; }
     }
-    window[cb] = function (data) {
-      cleanup();
-      if (data && data.error) reject(new Error(data.error));
-      else resolve(data);
-    };
-    s.onerror = function () { cleanup(); reject(new Error('Ошибка сети')); };
-    s.src = API_URL + '?' + q.toString();
-    document.head.appendChild(s);
-  });
-}
-
-// ---------- Кэш с TTL ----------
-function cacheGet(k) {
-  try {
-    const raw = localStorage.getItem('pk:' + k);
-    if (!raw) return null;
-    return JSON.parse(raw);
-  } catch (e) { return null; }
-}
-
-function cacheSet(k, v) {
-  try { localStorage.setItem('pk:' + k, JSON.stringify({ t: Date.now(), v: v })); } catch (e) {}
-}
-
-function isFresh(entry) {
-  return !!(entry && entry.t && (Date.now() - entry.t) < CACHE_TTL);
-}
-
-function cacheDel(k) {
-  try { localStorage.removeItem('pk:' + k); } catch (e) {}
-}
-
-// ---------- Мост ВК и определение профиля ----------
-function vkWait(ms) { return new Promise(r => setTimeout(r, ms)); }
-
-function loadScriptOnce(src) {
-  return new Promise(resolve => {
-    const s = document.createElement('script');
-    let done = false;
-    const fin = ok => { if (!done) { done = true; resolve(ok); } };
-    s.onload = () => fin(true);
-    s.onerror = () => fin(false);
-    s.src = src;
-    document.head.appendChild(s);
-    setTimeout(() => fin(false), 6000);
-  });
-}
-
-async function loadBridge() {
-  if (window.vkBridge) return true;
-  const srcs = [
-    'https://unpkg.com/@vkontakte/vk-bridge/dist/browser.min.js',
-    'https://cdn.jsdelivr.net/npm/@vkontakte/vk-bridge/dist/browser.min.js'
-  ];
-  for (let i = 0; i < srcs.length; i++) {
-    await loadScriptOnce(srcs[i]);
-    if (window.vkBridge) return true;
+    return out;
   }
-  return false;
-}
 
-async function vkIdentify() {
-  if (!window.VK_IN_VK) return;
-  const ok = await loadBridge();
-  if (!ok || !window.vkBridge) return;
-  try { await Promise.race([window.vkBridge.send('VKWebAppInit'), vkWait(3000)]); } catch (e) {}
-  // если параметров в адресе не оказалось — спрашиваем их через мост
-  if (!window.VK_USER_ID) {
+  let launch = collectVkParams();
+  if (!launch.vk_user_id || !launch.sign) {
     try {
-      const lp = await Promise.race([window.vkBridge.send('VKWebAppGetLaunchParams'), vkWait(3000)]);
-      if (lp) {
-        Object.keys(lp).forEach(k => { if (k === 'sign' || k.indexOf('vk_') === 0) VK_LP[k] = lp[k]; });
-        if (lp.vk_user_id) window.VK_USER_ID = String(lp.vk_user_id);
+      const saved = JSON.parse(sessionStorage.getItem(LS_LAUNCH) || 'null');
+      if (saved && saved.vk_user_id) launch = saved;
+    } catch (e) {}
+  }
+  if (launch.vk_user_id) {
+    try { sessionStorage.setItem(LS_LAUNCH, JSON.stringify(launch)); } catch (e) {}
+  }
+  window.VK_SIGN_PARAMS = launch && launch.sign ? launch : null;
+  window.VK_USER_ID = launch && launch.vk_user_id ? String(launch.vk_user_id) : '';
+
+  /* ---------- 2. Профиль ВК: из sessionStorage или через мост ---------- */
+  window.VK_PROFILE = null;
+  try { window.VK_PROFILE = JSON.parse(sessionStorage.getItem(LS_PROFILE) || 'null'); } catch (e) {}
+  if (window.VK_PROFILE && window.VK_USER_ID && String(window.VK_PROFILE.id) !== window.VK_USER_ID) {
+    window.VK_PROFILE = null;
+  }
+
+  let bridgeReady = null;
+  function loadBridge() {
+    if (bridgeReady) return bridgeReady;
+    const srcs = [
+      'https://unpkg.com/@vkontakte/vk-bridge@2/dist/browser.min.js',
+      'https://cdn.jsdelivr.net/npm/@vkontakte/vk-bridge@2/dist/browser.min.js'
+    ];
+    bridgeReady = new Promise(function (resolve) {
+      if (window.vkBridge) return resolve(true);
+      let done = false;
+      const finish = function (v) { if (!done) { done = true; resolve(v); } };
+      (function next(i) {
+        if (done) return;
+        if (i >= srcs.length) return finish(false);
+        const s = document.createElement('script');
+        s.src = srcs[i];
+        s.onload = function () { window.vkBridge && window.vkBridge.send ? finish(true) : next(i + 1); };
+        s.onerror = function () { next(i + 1); };
+        (document.head || document.documentElement).appendChild(s);
+      })(0);
+      setTimeout(function () { finish(!!window.vkBridge); }, 6000);
+    });
+    return bridgeReady;
+  }
+
+  function bridgeSend(method, data) {
+    return loadBridge().then(function (ok) {
+      if (!ok || !window.vkBridge || !window.vkBridge.send) return null;
+      try {
+        return window.vkBridge.send(method, data || {}).catch(function () { return null; });
+      } catch (e) { return null; }
+    });
+  }
+  window.bridgeSend = bridgeSend;
+
+  function saveProfile(p) {
+    window.VK_PROFILE = p;
+    try { sessionStorage.setItem(LS_PROFILE, JSON.stringify(p)); } catch (e) {}
+    updateHeaderAvatar();
+  }
+
+  function fetchProfile() {
+    if (!window.VK_USER_ID) return;
+    if (window.VK_PROFILE && window.VK_PROFILE.photo) return;
+    bridgeSend('VKWebAppInit', {}).then(function () {
+      return bridgeSend('VKWebAppGetUserInfo', {});
+    }).then(function (u) {
+      if (u && (u.id || u.user_id)) {
+        const photo = u.photo_200 || u.photo_100 || '';
+        const name = ((u.first_name || '') + ' ' + (u.last_name || '')).trim();
+        if (name) saveProfile({ id: String(u.id || u.user_id), name: name, photo: photo });
+      }
+    }).catch(function () {});
+  }
+
+  /* ---------- 3. Шапка «Должок! ☝️» ---------- */
+  function initialsFor(name) {
+    const n = (name || '').trim();
+    return n ? n.charAt(0).toUpperCase() : '?';
+  }
+  function meAvatarHtml() {
+    const p = window.VK_PROFILE;
+    if (p && p.photo) {
+      return '<img class="me-photo" src="' + esc(p.photo) + '" alt="" onerror="window.__mePhotoFail && window.__mePhotoFail(this)">';
+    }
+    return '<span class="av-letter">' + esc(initialsFor(p && p.name)) + '</span>';
+  }
+  window.__mePhotoFail = function (img) {
+    const box = img.parentNode;
+    const sp = document.createElement('span');
+    sp.className = 'av-letter';
+    sp.textContent = initialsFor(window.VK_PROFILE && window.VK_PROFILE.name);
+    img.remove();
+    box.appendChild(sp);
+  };
+
+  function buildHeader() {
+    if (document.querySelector('.app-header')) return;
+    const isIndex = !!document.getElementById('company-list');
+    const h = document.createElement('div');
+    h.className = 'app-header';
+    h.innerHTML =
+      (isIndex ? '<span class="app-spacer"></span>' : '<button class="app-back" type="button" title="Назад">\u2190</button>') +
+      '<span class="app-title">\u0414\u043e\u043b\u0436\u043e\u043a! \u261d\ufe0f</span>' +
+      '<span class="app-avatar" id="vk-me">' + meAvatarHtml() + '</span>';
+    document.body.insertBefore(h, document.body.firstChild);
+    const back = h.querySelector('.app-back');
+    if (back) back.addEventListener('click', function () { history.back(); });
+    updateHeaderAvatar();
+  }
+  function updateHeaderAvatar() {
+    const el = document.getElementById('vk-me');
+    if (el) el.innerHTML = meAvatarHtml();
+  }
+
+  /* ---------- 4. Аватарки ---------- */
+  const avStore = { company: {}, participant: {}, event: {} };
+  function avFor(type, id) {
+    const m = avStore[type] || {};
+    return m[String(id)] || '';
+  }
+  function avatarHtml(url, name, size) {
+    const cls = 'avatar av-' + (size || 'md');
+    const letter = esc(initialsFor(name));
+    if (url) {
+      return '<span class="' + cls + '" data-letter="' + letter + '">' +
+        '<img src="' + esc(url) + '" alt="" onerror="window.__avImgFail && window.__avImgFail(this)"></span>';
+    }
+    return '<span class="' + cls + '"><span class="av-letter">' + letter + '</span></span>';
+  }
+  window.__avImgFail = function (img) {
+    const box = img.parentNode;
+    img.remove();
+    const sp = document.createElement('span');
+    sp.className = 'av-letter';
+    sp.innerHTML = box.getAttribute('data-letter') || '?';
+    box.appendChild(sp);
+  };
+
+  async function loadAvatars(companyId) {
+    try {
+      const d = await api('getAvatars', { companyId: companyId || '' });
+      if (d) {
+        avStore.company = d.company || {};
+        avStore.participant = d.participant || {};
+        avStore.event = d.event || {};
       }
     } catch (e) {}
   }
-  // имя и фото профиля — через мост, без всяких разрешений
-  try {
-    const u = await Promise.race([window.vkBridge.send('VKWebAppGetUserInfo'), vkWait(4000)]);
-    if (u) {
-      if (!window.VK_USER_ID) window.VK_USER_ID = String(u.id || '');
-      window.VK_USER_NAME = [u.first_name, u.last_name].filter(Boolean).join(' ');
-      window.VK_USER_PHOTO = u.photo_200 || u.photo_100 || '';
+
+  function uploadAvatar(type, id, file, companyId, cb) {
+    const reader = new FileReader();
+    reader.onload = function () {
+      api('uploadAvatar', { type: type, id: id, companyId: companyId || '', dataUrl: String(reader.result) }, { dataUrl: true })
+        .then(function (d) {
+          if (typeof window.avatarsChanged === 'function') window.avatarsChanged();
+          if (cb) cb(d);
+        })
+        .catch(function () { if (cb) cb(null); });
+    };
+    reader.onerror = function () { if (cb) cb(null); };
+    reader.readAsDataURL(file);
+  }
+
+  /* ---------- 5. Сервер: JSONP для обычных команд, POST-iframe для аватарок ---------- */
+  let cbSeq = 0;
+  function authParams() {
+    const out = {};
+    if (window.VK_SIGN_PARAMS) {
+      Object.keys(window.VK_SIGN_PARAMS).forEach(function (k) {
+        if (k.indexOf('vk_') === 0 || k === 'sign') out[k] = window.VK_SIGN_PARAMS[k];
+      });
+    } else if (window.VK_USER_ID) {
+      out.vk_user_id = window.VK_USER_ID;
     }
-  } catch (e) {}
-}
-
-// ---------- Шапка «Должок! ☝️» ----------
-(function vkStyles() {
-  const st = document.createElement('style');
-  st.textContent = [
-    '#vk-topbar{display:flex;align-items:center;gap:8px;margin:-12px -12px 12px;padding:8px 12px;}',
-    '.vk-back{flex:0 0 auto;font-size:22px;line-height:1;color:#3f6a4c;text-decoration:none;padding:2px 10px 8px;}',
-    '.vk-titleband{flex:1 1 auto;display:flex;align-items:center;justify-content:center;background:#7a9a6d;border-radius:12px;padding:9px 14px;box-shadow:0 2px 6px rgba(58,92,63,.2);}',
-    '.vk-title{color:#fff;font-weight:700;font-size:18px;white-space:nowrap;letter-spacing:.3px;}',
-    '#vk-me{flex:0 0 auto;margin-left:auto;}',
-    '#vk-me .avatar{box-shadow:0 0 0 2px #fffdf6,0 1px 3px rgba(58,92,63,.2);}',
-    '.back{display:none !important;}',
-    '.snow-btn{background:#4a90d9;color:#fff;font-size:17px;padding:6px 13px;border-radius:10px;box-shadow:0 2px 5px rgba(52,94,140,.25);}',
-    '.snow-btn:hover{background:#3f83c9;}',
-    '.snow-btn.snow-green{background:#3f8a52;}',
-    '.snow-btn.snow-green:hover{background:#377947;}'
-  ].join('\n');
-  document.head.appendChild(st);
-})();
-
-function renderHeader() {
-  let bar = $('vk-topbar');
-  if (!bar) {
-    bar = document.createElement('div');
-    bar.id = 'vk-topbar';
-    document.body.insertBefore(bar, document.body.firstChild);
+    if (!window.VK_SIGN_PARAMS && KEY && KEY.indexOf('\u0412\u0410\u0428') !== 0) out.key = KEY;
+    return out;
   }
-  const isIndex = !/(company|event)\.html$/.test(String(location.pathname));
-  const back = isIndex ? '' : '<a class="vk-back" href="javascript:history.back()" aria-label="Назад">&#8592;</a>';
-  const photo = window.VK_USER_PHOTO || '';
-  const nm = window.VK_USER_NAME || '?';
-  bar.innerHTML = back +
-    '<span class="vk-titleband"><span class="vk-title">Должок! ☝️</span></span>' +
-    '<span id="vk-me">' + avatarHtml(photo, nm, 'md') + '</span>';
-}
 
-// ---------- Инициализация ----------
-window.VK_READY = (async function () {
-  try { renderHeader(); } catch (e) {}
-  await vkIdentify();
-  try { renderHeader(); } catch (e) {} // перерисовать с фото, если оно пришло
-  document.dispatchEvent(new Event('vk-ready'));
-  return true;
-})();
-function initPage() { return window.VK_READY; }
-
-// ---------- Аватарки ----------
-const AV_COLORS = [
-  ['#5b8ff9', '#ffffff'], ['#5ad8a6', '#ffffff'], ['#5d7092', '#ffffff'],
-  ['#f6bd16', '#5b3a00'], ['#e8684a', '#ffffff'], ['#6dc8ec', '#0b3a4a'],
-  ['#9270ca', '#ffffff'], ['#ff9d4d', '#5b2a00'], ['#269a99', '#ffffff'], ['#ff99c5', '#5b1030']
-];
-
-function avInitials(name) {
-  const words = String(name || '').trim().split(/\s+/).filter(Boolean);
-  if (!words.length) return '?';
-  if (words.length === 1) {
-    const w = words[0];
-    return w.charAt(0).toUpperCase() + (w.charAt(1) || '');
-  }
-  return words[0].charAt(0).toUpperCase() + words[1].charAt(0).toUpperCase();
-}
-
-function avColor(name) {
-  let h = 0;
-  const s = String(name || '');
-  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
-  return AV_COLORS[h % AV_COLORS.length];
-}
-
-function avatarHtml(url, name, size) {
-  const cls = 'avatar av-' + (size || 'md');
-  if (url) return '<img class="' + cls + '" src="' + esc(url) + '" alt="">';
-  const c = avColor(name);
-  return '<span class="' + cls + '" style="background:' + c[0] + ';color:' + c[1] + '">' + esc(avInitials(name)) + '</span>';
-}
-
-const AVATARS = { company: {}, participant: {}, event: {} };
-
-function avFor(type, id) {
-  return (AVATARS[type] && AVATARS[type][String(id)]) || '';
-}
-
-async function loadAvatars(companyId) {
-  const ck = 'avatars:' + (companyId ? 'c' + companyId : 'all');
-  const entry = cacheGet(ck);
-  if (entry && entry.v) {
-    // мгновенная отрисовка из кэша
-    AVATARS.company = entry.v.company || {};
-    if (companyId) {
-      AVATARS.participant = entry.v.participant || {};
-      AVATARS.event = entry.v.event || {};
-    }
-  }
-  try {
-    const d = await api('getAvatars', { companyId: companyId || '' });
-    if (d && d.avatars) {
-      AVATARS.company = d.avatars.company || {};
-      if (companyId) {
-        AVATARS.participant = d.avatars.participant || {};
-        AVATARS.event = d.avatars.event || {};
+  function api(action, params, opts) {
+    params = params || {};
+    if (opts && opts.dataUrl) return postViaIframe(params);
+    return new Promise(function (resolve, reject) {
+      const cb = 'dolzhokCb' + (++cbSeq);
+      const s = document.createElement('script');
+      const q = [];
+      q.push('action=' + encodeURIComponent(action));
+      Object.keys(params).forEach(function (k) { q.push(encodeURIComponent(k) + '=' + encodeURIComponent(params[k])); });
+      const auth = authParams();
+      Object.keys(auth).forEach(function (k) { q.push(encodeURIComponent(k) + '=' + encodeURIComponent(auth[k])); });
+      q.push('callback=' + cb);
+      const timer = setTimeout(function () { cleanup(); reject(new Error('\u041d\u0435\u0442 \u0441\u0432\u044f\u0437\u0438 \u0441 \u0441\u0435\u0440\u0432\u0435\u0440\u043e\u043c')); }, 25000);
+      function cleanup() {
+        clearTimeout(timer);
+        try { delete window[cb]; } catch (e) { window[cb] = undefined; }
+        if (s.parentNode) s.remove();
       }
-      cacheSet(ck, AVATARS);
-      // если на странице что-то уже нарисовано — перерисуем со свежими аватарками
-      if (window.avatarsChanged) window.avatarsChanged();
-    }
-  } catch (e) { /* нет связи — показываем сохранённые */ }
-}
+      window[cb] = function (d) {
+        cleanup();
+        if (d && d.error) reject(new Error(d.error)); else resolve(d);
+      };
+      s.onerror = function () { cleanup(); reject(new Error('\u041d\u0435\u0442 \u0441\u0432\u044f\u0437\u0438 \u0441 \u0441\u0435\u0440\u0432\u0435\u0440\u043e\u043c')); };
+      s.src = API_URL + '?' + q.join('&');
+      (document.head || document.body).appendChild(s);
+    });
+  }
 
-// Режем по центру до квадрата 256x256 и шлём POST-формой через скрытый iframe
-function uploadAvatar(type, id, file, companyId, onDone) {
-  const rd = new FileReader();
-  rd.onload = function () {
-    const img = new Image();
-    img.onload = function () {
-      const s = Math.min(img.width, img.height);
-      const cv = document.createElement('canvas');
-      cv.width = 256;
-      cv.height = 256;
-      cv.getContext('2d').drawImage(img, (img.width - s) / 2, (img.height - s) / 2, s, s, 0, 0, 256, 256);
-      const dataUrl = cv.toDataURL('image/jpeg', 0.85);
-      const frameName = 'pkav' + Date.now().toString(36);
-      const ifr = document.createElement('iframe');
-      ifr.name = frameName;
-      ifr.style.display = 'none';
-      document.body.appendChild(ifr);
+  function postViaIframe(params) {
+    return new Promise(function (resolve) {
+      const fid = 'dolzhokF' + (++cbSeq);
+      const fr = document.createElement('iframe');
+      fr.name = fid; fr.style.display = 'none';
+      document.body.appendChild(fr);
       const form = document.createElement('form');
       form.method = 'POST';
       form.action = API_URL;
-      form.target = frameName;
-      [['key', KEY], ['action', 'setAvatar'], ['type', type], ['id', String(id)], ['dataUrl', dataUrl]]
-        .concat(Object.keys(VK_LP).map(k => [k, VK_LP[k]]))
-        .forEach(pr => {
-          const inp = document.createElement('input');
-          inp.type = 'hidden';
-          inp.name = pr[0];
-          inp.value = pr[1];
-          form.appendChild(inp);
-        });
-      document.body.appendChild(form);
-      let submitted = false;
-      ifr.addEventListener('load', function () {
-        if (!submitted) return;
-        submitted = false;
-        try { form.remove(); } catch (e) {}
-        try { ifr.remove(); } catch (e) {}
-        loadAvatars(companyId || '').then(function () { if (onDone) onDone(); });
+      form.target = fid;
+      form.style.display = 'none';
+      Object.keys(params).forEach(function (k) {
+        const i = document.createElement('input');
+        i.type = 'hidden'; i.name = k; i.value = String(params[k]);
+        form.appendChild(i);
       });
-      submitted = true;
+      const auth = authParams();
+      Object.keys(auth).forEach(function (k) {
+        const i = document.createElement('input');
+        i.type = 'hidden'; i.name = k; i.value = String(auth[k]);
+        form.appendChild(i);
+      });
+      let done = false;
+      const onMsg = function (ev) {
+        if (done) return;
+        if (String(ev.origin).indexOf('script.google') === -1) return;
+        const d = ev && ev.data;
+        if (!d || typeof d !== 'object' || Array.isArray(d)) return;
+        done = true;
+        window.removeEventListener('message', onMsg);
+        setTimeout(function () { fr.remove(); }, 500);
+        if (d.error) resolve(null); else resolve(d);
+      };
+      window.addEventListener('message', onMsg);
+      setTimeout(function () {
+        if (!done) {
+          done = true;
+          window.removeEventListener('message', onMsg);
+          fr.remove();
+          resolve(null); // не блокируем интерфейс: страницы перерисуют данные сами
+        }
+      }, 20000);
+      document.body.appendChild(form);
       form.submit();
-    };
-    img.src = rd.result;
-  };
-  rd.readAsDataURL(file);
-}
+    });
+  }
 
-// ответ из скрытого iframe: обновляем аватарку или показываем ошибку
-window.addEventListener('message', function (e) {
-  const d = e && e.data;
-  if (!d || !d.type) return;
-  if (d.error) { setMsg('Ошибка загрузки аватарки: ' + d.error, true); return; }
-  if (!d.avatarOk) return;
-  if (AVATARS[d.type]) AVATARS[d.type][String(d.id)] = d.url;
-});
+  /* ---------- 6. Мелкая обвязка, которой пользуются все экраны ---------- */
+  window.$ = window.$ || function (id) { return document.getElementById(id); };
+  function esc(s) {
+    return String(s === undefined || s === null ? '' : s)
+      .replace(/[&<>"']/g, function (c) {
+        return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c];
+      });
+  }
+  window.esc = esc;
+
+  function setLoading(v) {
+    const el = document.getElementById('loading');
+    if (el) el.style.display = v ? 'block' : 'none';
+  }
+  function setMsg(text, isErr) {
+    let el = document.getElementById('msg');
+    if (!el) el = document.querySelector('.msg');
+    if (el) {
+      el.textContent = text || '';
+      el.className = 'msg' + (isErr ? ' err' : '');
+    }
+  }
+  function cacheGet(key) {
+    try {
+      const raw = sessionStorage.getItem('dolzhokCache:' + key);
+      return raw ? JSON.parse(raw) : null;
+    } catch (e) { return null; }
+  }
+  function cacheSet(key, v) {
+    try { sessionStorage.setItem('dolzhokCache:' + key, JSON.stringify({ v: v, t: Date.now() })); } catch (e) {}
+  }
+  function cacheDel(key) {
+    try { sessionStorage.removeItem('dolzhokCache:' + key); } catch (e) {}
+  }
+
+  /* ---------- 7. Стили шапки, аватарок, снежинки ---------- */
+  function injectStyles() {
+    if (document.getElementById('dolzhok-common-style')) return;
+    const st = document.createElement('style');
+    st.id = 'dolzhok-common-style';
+    st.textContent = [
+      '.app-header{display:flex;align-items:center;gap:8px;padding:10px 4px 14px;}',
+      '.app-title{margin:0 auto;font-size:22px;font-weight:700;color:#fff;white-space:nowrap;',
+        'background:linear-gradient(90deg,#5a9e6f,#7a9a6d);padding:4px 14px;border-radius:10px;',
+        'box-shadow:0 2px 6px rgba(58,110,70,.25);}',
+      '.app-spacer{width:34px;flex:0 0 auto;}',
+      '.app-back{background:none;color:#2c3a2f;font-size:24px;line-height:1;padding:4px 10px;box-shadow:none;}',
+      '.app-back:hover{background:#edf4e8;transform:none;box-shadow:none;}',
+      '.app-avatar{width:34px;height:34px;border-radius:50%;overflow:hidden;flex:0 0 auto;',
+        'background:#fff;display:flex;align-items:center;justify-content:center;',
+        'box-shadow:0 1px 4px rgba(58,92,63,.18);}',
+      '.me-photo{width:100%;height:100%;object-fit:cover;display:block;}',
+      '.avatar{display:inline-flex;align-items:center;justify-content:center;border-radius:50%;overflow:hidden;',
+        'flex:0 0 auto;background:#e7f0dd;color:#3f7a4f;font-weight:600;}',
+      '.av-sm{width:22px;height:22px;font-size:12px;}',
+      '.av-md{width:34px;height:34px;font-size:15px;}',
+      '.av-lg{width:48px;height:48px;font-size:20px;}',
+      '.avatar img{width:100%;height:100%;object-fit:cover;display:block;}',
+      '.av-letter{width:100%;height:100%;display:flex;align-items:center;justify-content:center;}',
+      '.chip-sm.guest-chip{background:#efe7d6;color:#8a6d1a;font-weight:600;}',
+      '.snow-btn{background:#4a90d9;box-shadow:0 2px 5px rgba(58,92,150,.22);position:relative;}',
+      '.snow-btn:hover{background:#3d7fc7;box-shadow:0 3px 8px rgba(58,92,150,.28);}',
+      '.snow-btn.snow-green{background:#5a9e6f;box-shadow:0 2px 5px rgba(58,110,70,.22);}',
+      '.snow-btn.snow-green:hover{background:#519166;box-shadow:0 3px 8px rgba(58,110,70,.28);}',
+      '.snow-btn::after{content:attr(data-tip);position:absolute;top:calc(100% + 6px);left:50%;',
+        'transform:translateX(-50%);background:#2c3a2f;color:#fff;font-size:12px;padding:4px 9px;',
+        'border-radius:8px;white-space:nowrap;opacity:0;pointer-events:none;transition:opacity .15s;z-index:60;}',
+      '.snow-btn:hover::after{opacity:1;}'
+    ].join('\n');
+    document.head.appendChild(st);
+  }
+
+  /* ---------- 8. Старт страницы ---------- */
+  async function initPage() {
+    injectStyles();
+    buildHeader();
+    fetchProfile(); // имя и фото приходят фоном, страницы не ждут
+  }
+
+  window.api = api;
+  window.initPage = initPage;
+  window.loadAvatars = loadAvatars;
+  window.avFor = avFor;
+  window.avatarHtml = avatarHtml;
+  window.uploadAvatar = uploadAvatar;
+  window.setLoading = setLoading;
+  window.setMsg = setMsg;
+  window.cacheGet = cacheGet;
+  window.cacheSet = cacheSet;
+  window.cacheDel = cacheDel;
+})();

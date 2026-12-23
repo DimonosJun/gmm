@@ -1,175 +1,247 @@
-// Добавление участников из ВК: поиск по ФИО (не только друзья),
-// по ID или ссылке на профиль, плюс быстрый список друзей.
-// Работает только внутри ВК. Подключается в company.html после common.js.
+/* ===== Должок! — «Добавить участника из ВК», v2 ===== */
 (function () {
-  let token = '';
-  let overlay = null;
+  'use strict';
 
-  function parseProfileInput(s) {
-    s = String(s || '').trim();
-    let m = s.match(/id(\d+)/i);
-    if (m) return m[1];
-    if (/^\d+$/.test(s)) return s;
-    m = s.match(/vk\.com\/([A-Za-z0-9_.]+)/i);
-    if (m) return m[1];
-    m = s.match(/@([A-Za-z0-9_.]+)/);
-    if (m) return m[1];
-    return /^[A-Za-z0-9_.]+$/.test(s) ? s : '';
+  const APP_ID = 54966804; // id вашего мини-приложения
+  const API_V = '5.154';
+
+  const companyId = new URLSearchParams(location.search).get('id') || '';
+
+  /* ---------- кнопка и оформление гостевой формы ---------- */
+  function ensureButton() {
+    if (document.getElementById('vk-add-btn')) return;
+    const addBtn = document.getElementById('add-participant');
+    if (!addBtn) return;
+    if (!window.VK_USER_ID) return; // вне ВК кнопки нет — только гости
+
+    const form = addBtn.closest('.inline') || addBtn.parentNode;
+    const btn = document.createElement('button');
+    btn.id = 'vk-add-btn';
+    btn.type = 'button';
+    btn.textContent = '+\u0414\u043e\u0431\u0430\u0432\u0438\u0442\u044c \u0438\u0437 \u0412\u041a';
+    form.parentNode.insertBefore(btn, form);
+
+    const inp = document.getElementById('new-participant');
+    if (inp) {
+      inp.placeholder = '\u0418\u043c\u044f \u0433\u043e\u0441\u0442\u044f \u2014 \u0443 \u043d\u0435\u0433\u043e \u043d\u0435\u0442 \u0412\u041a';
+      inp.classList.add('guest-sec');
+      if (inp.parentNode) inp.parentNode.classList.add('guest-form');
+    }
+    addBtn.classList.add('guest-sec', 'ghost');
+    btn.addEventListener('click', openPicker);
   }
 
-  async function ensureToken() {
-    if (token) return token;
-    if (!window.vkBridge || !window.VK_APP_ID) throw new Error('Приложение запущено вне ВК');
-    const r = await window.vkBridge.send('VKWebAppGetAuthToken', { app_id: Number(window.VK_APP_ID), scope: 'friends' });
-    token = r.access_token;
-    return token;
+  /* ---------- токен ВК ---------- */
+  let tokenCache = null;
+  try { tokenCache = JSON.parse(sessionStorage.getItem('dolzhokVkToken') || 'null'); } catch (e) {}
+
+  function ensureToken() {
+    if (tokenCache && tokenCache.token && Date.now() - tokenCache.t < 20 * 60 * 1000) {
+      return Promise.resolve(tokenCache.token);
+    }
+    return bridgeSend('VKWebAppGetAuthToken', { app_id: APP_ID, scope: 'friends' }).then(function (r) {
+      if (!r || !r.access_token) throw new Error('\u0414\u043e\u0441\u0442\u0443\u043f \u043a \u0412\u041a \u043d\u0435 \u043f\u043e\u043b\u0443\u0447\u0435\u043d');
+      tokenCache = { token: r.access_token, t: Date.now() };
+      try { sessionStorage.setItem('dolzhokVkToken', JSON.stringify(tokenCache)); } catch (e) {}
+      return tokenCache.token;
+    });
   }
 
-  async function callMethod(method, params) {
-    const t = await ensureToken();
-    // параметры VK API передаются строками
-    const p = Object.assign({}, params, { access_token: t, v: '5.199' });
-    const r = await window.vkBridge.send('VKWebAppCallAPIMethod', { method: method, params: p });
-    if (r && r.error) throw new Error(r.error.error_msg || 'Ошибка ВК');
-    return r;
+  function apiCall(method, params) {
+    return ensureToken().then(function (token) {
+      const p = {};
+      Object.keys(params).forEach(function (k) {
+        if (params[k] !== undefined && params[k] !== null && params[k] !== '') p[k] = String(params[k]);
+      });
+      p.v = API_V;
+      p.access_token = token;
+      return bridgeSend('VKWebAppCallAPIMethod', { method: method, params: p }).then(function (r) {
+        if (r && r.error) {
+          if (r.error.error_code === 15) return null; // у пользователя закрыт профиль — пропускаем
+          throw new Error(r.error.error_msg || '\u041e\u0448\u0438\u0431\u043a\u0430 \u0412\u041a');
+        }
+        return r;
+      });
+    });
   }
 
   let friendsCache = null;
-  async function loadFriends() {
-    if (friendsCache) return friendsCache;
-    const r = await callMethod('friends.get', { count: '1000', fields: 'photo_100' });
-    friendsCache = (r.response.items || []).map(function (u) {
-      return {
-        id: String(u.id),
-        name: [u.first_name, u.last_name].filter(Boolean).join(' '),
-        photo: u.photo_100 || '',
-        friend: true
-      };
-    });
-    return friendsCache;
+  function loadFriends() {
+    if (friendsCache) return Promise.resolve(friendsCache);
+    return apiCall('friends.get', { count: 5000, fields: 'photo_100,first_name,last_name' })
+      .then(function (r) {
+        friendsCache = (r && r.response && r.response.items) || [];
+        return friendsCache;
+      })
+      .catch(function () { friendsCache = []; return friendsCache; });
   }
 
-  async function searchUsers(q) {
-    const found = [];
-    const seen = {};
-    function add(u) {
-      if (seen[u.id]) return;
-      seen[u.id] = true;
-      found.push(u);
+  /* ---------- разбор строки поиска ---------- */
+  function parseQuery(q) {
+    q = (q || '').trim();
+    let m = q.match(/(?:vk\.com|vk\.ru)\/([A-Za-z0-9_.\-]+)/i);
+    if (m) q = m[1];
+    m = q.match(/^id(\d+)$/i);
+    if (m) return { type: 'id', id: m[1] };
+    if (/^\d{4,}$/.test(q)) return { type: 'id', id: q };
+    if (/^[A-Za-z0-9_.\-]+$/.test(q) && /\./.test(q) === false && /^[_a-zA-Z]/.test(q)) {
+      return { type: 'screen', q: q };
     }
-    // по ID или короткому имени — прямой поиск профиля
-    const direct = parseProfileInput(q);
-    if (direct) {
-      try {
-        const r = await callMethod('users.get', { user_ids: direct, fields: 'photo_100' });
-        (r.response || []).forEach(function (u) {
-          add({ id: String(u.id), name: [u.first_name, u.last_name].filter(Boolean).join(' '), photo: u.photo_100 || '', friend: false, top: true });
-        });
-      } catch (e) {}
-    }
-    // глобальный поиск по ФИО по всему ВК
-    const ql = q.trim().toLowerCase();
-    if (ql.length >= 2) {
-      try {
-        const r = await callMethod('users.search', { q: q.trim(), count: '20', fields: 'photo_100' });
-        (r.response.items || []).forEach(function (u) {
-          add({ id: String(u.id), name: [u.first_name, u.last_name].filter(Boolean).join(' '), photo: u.photo_100 || '', friend: false });
-        });
-      } catch (e) {}
-    }
-    // друзья с совпадением — наверх списка
-    try {
-      const friends = await loadFriends();
-      friends.filter(function (u) {
-        return !seen[u.id] && (!ql || u.name.toLowerCase().indexOf(ql) !== -1);
-      }).slice(0, 20).forEach(function (u) { add(Object.assign({ top: true }, u)); });
-    } catch (e) {}
-    return found.filter(function (u) { return u.top; }).concat(found.filter(function (u) { return !u.top; }));
+    return { type: 'name', q: q };
   }
 
-  function openOverlay(companyId, onDone) {
-    if (overlay) overlay.remove();
-    overlay = document.createElement('div');
-    overlay.className = 'vk-modal';
-    overlay.innerHTML =
-      '<div class="vk-modal-card">' +
-        '<div class="vk-modal-title">Добавить участника из ВК</div>' +
-        '<input id="vk-search" placeholder="Имя, ID или ссылка на профиль" autocomplete="off">' +
-        '<div class="vk-note">Человек увидит компанию, когда сам откроет приложение. Никаких уведомлений ему не придёт.</div>' +
-        '<div class="vk-results" id="vk-results"></div>' +
-        '<div class="inline"><button class="ghost" id="vk-close">Закрыть</button></div>' +
+  /* ---------- модальное окно ---------- */
+  let modal = null;
+  function buildModal() {
+    const ov = document.createElement('div');
+    ov.className = 'vkp-overlay';
+    ov.innerHTML =
+      '<div class="vkp-modal">' +
+        '<div class="vkp-head">\u0414\u043e\u0431\u0430\u0432\u0438\u0442\u044c \u0443\u0447\u0430\u0441\u0442\u043d\u0438\u043a\u0430 \u0438\u0437 \u0412\u041a<span class="vkp-x">\u2715</span></div>' +
+        '<input class="vkp-search" placeholder="\u0418\u043c\u044f, ID \u0438\u043b\u0438 \u0441\u0441\u044b\u043b\u043a\u0430 \u043d\u0430 \u043f\u0440\u043e\u0444\u0438\u043b\u044c">' +
+        '<div class="vkp-results"><div class="vkp-hint">\u0412\u0432\u0435\u0434\u0438\u0442\u0435 \u0438\u043c\u044f \u0438\u043b\u0438 \u0441\u0441\u044b\u043b\u043a\u0443 \u043d\u0430 \u043f\u0440\u043e\u0444\u0438\u043b\u044c. ' +
+        '\u0421\u043e\u0432\u043f\u0430\u0434\u0435\u043d\u0438\u044f \u0438\u0437 \u0434\u0440\u0443\u0437\u0435\u0439 \u043f\u043e\u0434\u043d\u0438\u043c\u0443\u0442\u0441\u044f \u0432\u0432\u0435\u0440\u0445.</div></div>' +
       '</div>';
-    document.body.appendChild(overlay);
-    const res = overlay.querySelector('#vk-results');
-    const inp = overlay.querySelector('#vk-search');
-
-    let timer = 0;
-    function run(q) {
-      res.innerHTML = '<div class="vk-spin">Ищем…</div>';
-      searchUsers(q).then(function (users) {
-        if (!users.length) {
-          res.innerHTML = '<div class="empty">Никого не нашлось. Попробуйте ввести ID или ссылку на профиль.</div>';
-          return;
-        }
-        res.innerHTML = users.map(function (u) {
-          return '<div class="vk-row">' +
-            avatarHtml(u.photo, u.name, 'md') +
-            '<span class="row-title">' + esc(u.name) + (u.friend ? ' <span class="vk-friend-chip">друг</span>' : '') + '</span>' +
-            '<button data-vid="' + esc(u.id) + '" data-vname="' + esc(u.name) + '" data-vphoto="' + esc(u.photo) + '">Добавить</button>' +
-          '</div>';
-        }).join('');
-      }).catch(function (e) {
-        res.innerHTML = '<div class="empty">' + esc(e.message) + '. Нажмите ещё раз и разрешите доступ к друзьям.</div>';
-      });
-    }
-
+    document.body.appendChild(ov);
+    ov.addEventListener('click', function (e) {
+      if (e.target === ov || e.target.classList.contains('vkp-x')) closeModal();
+    });
+    const inp = ov.querySelector('.vkp-search');
+    let timer = null;
     inp.addEventListener('input', function () {
       clearTimeout(timer);
-      const q = inp.value;
-      timer = setTimeout(function () { run(q); }, 400);
+      timer = setTimeout(function () { runSearch(inp.value); }, 400);
     });
-
-    res.addEventListener('click', function (e) {
-      const b = e.target.closest('button[data-vid]');
-      if (!b) return;
-      b.disabled = true;
-      b.textContent = '…';
-      window.api('addParticipant', {
-        companyId: companyId,
-        name: b.getAttribute('data-vname'),
-        vkId: b.getAttribute('data-vid'),
-        photo: b.getAttribute('data-vphoto'),
-        weight: 1
-      }).then(function () {
-        const done = onDone;
-        overlay.remove();
-        overlay = null;
-        setMsg('');
-        if (done) done();
-      }).catch(function (err) {
-        b.disabled = false;
-        b.textContent = 'Добавить';
-        setMsg('Ошибка: ' + err.message, true);
-      });
+    inp.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') { clearTimeout(timer); runSearch(inp.value); }
     });
-
-    overlay.querySelector('#vk-close').addEventListener('click', function () {
-      overlay.remove();
-      overlay = null;
-    });
-    overlay.addEventListener('click', function (e) {
-      if (e.target === overlay) { overlay.remove(); overlay = null; }
-    });
-
-    run('');
-    setTimeout(function () { inp.focus(); }, 100);
+    modal = ov;
+    return ov;
   }
 
-  window.vkAddParticipant = function (companyId, onDone) {
-    if (!window.vkBridge || !vkInApp()) {
-      setMsg('Добавление из ВК доступно только внутри приложения ВК', true);
+  function openPicker() {
+    const ov = modal || buildModal();
+    ov.style.display = 'flex';
+    ov.querySelector('.vkp-search').value = '';
+    ov.querySelector('.vkp-results').innerHTML =
+      '<div class="vkp-hint">\u0417\u0430\u0433\u0440\u0443\u0436\u0430\u0435\u043c \u0434\u0440\u0443\u0437\u0435\u0439\u2026</div>';
+    loadFriends().then(function (f) {
+      if (!modal) return;
+      modal.querySelector('.vkp-results').innerHTML =
+        (f.length ? renderRows(f, friendSet(f)) :
+          '<div class="vkp-hint">\u041d\u0430\u043f\u0438\u0448\u0438\u0442\u0435 \u0438\u043c\u044f, ID \u0438\u043b\u0438 \u0441\u0441\u044b\u043b\u043a\u0443 \u043d\u0430 \u043f\u0440\u043e\u0444\u0438\u043b\u044c.</div>');
+    }).catch(function (e) {
+      if (modal) modal.querySelector('.vkp-results').innerHTML =
+        '<div class="vkp-empty">' + esc(e.message) + '</div>';
+    });
+  }
+  function closeModal() {
+    if (modal) modal.style.display = 'none';
+  }
+
+  function friendSet(list) {
+    const s = {};
+    list.forEach(function (u) { s[String(u.id)] = true; });
+    return s;
+  }
+
+  function renderRows(list, fset) {
+    return list.map(function (u) {
+      const name = ((u.first_name || '') + ' ' + (u.last_name || '')).trim();
+      const letter = esc((name.charAt(0) || '?').toUpperCase());
+      const photo = u.photo_100 || u.photo_200 || '';
+      const av = photo
+        ? '<span class="avatar av-md vkp-av" data-letter="' + letter + '"><img src="' + esc(photo) + '" alt="" onerror="window.__avImgFail && window.__avImgFail(this)"></span>'
+        : '<span class="avatar av-md vkp-av"><span class="av-letter">' + letter + '</span></span>';
+      const friendMark = fset && fset[String(u.id)] ? ' <span class="chip-sm">\u0434\u0440\u0443\u0433</span>' : '';
+      return '<div class="vkp-row" data-uid="' + esc(u.id) + '" data-name="' + esc(name) + '" data-photo="' + esc(photo) + '">' +
+        av + '<span>' + esc(name) + friendMark + '</span></div>';
+    }).join('');
+  }
+
+  async function runSearch(q) {
+    if (!modal) return;
+    const box = modal.querySelector('.vkp-results');
+    const query = (q || '').trim();
+    if (!query) return;
+    box.innerHTML = '<div class="vkp-hint">\u0418\u0449\u0435\u043c\u2026</div>';
+    let list = [];
+    try {
+      const parsed = parseQuery(query);
+      if (parsed.type === 'id') {
+        const r = await apiCall('users.get', { user_ids: parsed.id, fields: 'photo_100' });
+        list = (r && r.response) || [];
+      } else if (parsed.type === 'screen') {
+        const r = await apiCall('utils.resolveScreenName', { screen_name: parsed.q });
+        if (r && r.response && r.response.type === 'user') {
+          const g = await apiCall('users.get', { user_ids: r.response.object_id, fields: 'photo_100' });
+          list = (g && g.response) || [];
+        }
+      } else {
+        const r = await apiCall('users.search', { q: parsed.q, count: 30, fields: 'photo_100' });
+        list = (r && r.response && r.response.items) || [];
+      }
+    } catch (e) {
+      box.innerHTML = '<div class="vkp-empty">' + esc(e.message) + '</div>';
       return;
     }
-    openOverlay(companyId, onDone);
-  };
+    const f = await loadFriends();
+    const fset = friendSet(f);
+    const friends = list.filter(function (u) { return fset[String(u.id)]; });
+    const others = list.filter(function (u) { return !fset[String(u.id)]; });
+    const merged = friends.concat(others).filter(function (u, i, arr) {
+      return arr.findIndex(function (x) { return String(x.id) === String(u.id); }) === i;
+    });
+    box.innerHTML = merged.length
+      ? renderRows(merged, fset)
+      : '<div class="vkp-empty">\u041d\u0435 \u043d\u0430\u0448\u043b\u043e\u0441\u044c. \u041f\u043e\u043f\u0440\u043e\u0431\u0443\u0439\u0442\u0435 ID \u0438\u043b\u0438 \u0441\u0441\u044b\u043b\u043a\u0443 \u043d\u0430 \u043f\u0440\u043e\u0444\u0438\u043b\u044c.</div>';
+  }
+
+  function addPerson(row) {
+    const id = row.getAttribute('data-uid');
+    const name = row.getAttribute('data-name');
+    const photo = row.getAttribute('data-photo');
+    if (!id || !name) return;
+    if (!window.confirm('\u0414\u043e\u0431\u0430\u0432\u0438\u0442\u044c \u00ab' + name + '\u00bb \u0443\u0447\u0430\u0441\u0442\u043d\u0438\u043a\u043e\u043c \u043a\u043e\u043c\u043f\u0430\u043d\u0438\u0438? \u0423\u0432\u0435\u0434\u043e\u043c\u043b\u0435\u043d\u0438\u0439 \u0435\u043c\u0443 \u043d\u0435 \u043f\u0440\u0438\u0434\u0451\u0442.')) return;
+    api('addParticipant', { companyId: companyId, name: name, vkId: String(id), photo: photo })
+      .then(function () { closeModal(); location.reload(); })
+      .catch(function (e) { alert('\u041e\u0448\u0438\u0431\u043a\u0430: ' + e.message); });
+  }
+
+  document.addEventListener('click', function (e) {
+    const row = e.target.closest('.vkp-row');
+    if (row) addPerson(row);
+  });
+
+  /* ---------- стили окна ---------- */
+  function injectVkpStyles() {
+    if (document.getElementById('vkp-style')) return;
+    const st = document.createElement('style');
+    st.id = 'vkp-style';
+    st.textContent = [
+      '#vk-add-btn{display:block;width:100%;padding:12px 16px;font-size:15px;font-weight:600;margin-bottom:10px;}',
+      '#add-participant.guest-sec{padding:7px 12px;font-size:13px;box-shadow:none;}',
+      'input.guest-sec{background:#f3f6ee;border-color:#cdd8c6;color:#5c6f5e;}',
+      '.guest-form{opacity:.9;}',
+      '.vkp-overlay{position:fixed;inset:0;background:rgba(20,30,20,.45);z-index:100;display:flex;align-items:center;justify-content:center;padding:16px;}',
+      '.vkp-modal{background:#fffdf6;border-radius:16px;max-width:420px;width:100%;max-height:72vh;display:flex;flex-direction:column;box-shadow:0 10px 40px rgba(0,0,0,.25);}',
+      '.vkp-head{display:flex;align-items:center;justify-content:space-between;padding:12px 14px;font-weight:600;color:#234030;}',
+      '.vkp-x{cursor:pointer;color:#8fa38f;padding:2px 8px;}',
+      '.vkp-search{margin:0 14px 10px;padding:10px;border:1px solid #c9d6c3;border-radius:10px;font-size:14px;background:#fff;}',
+      '.vkp-search:focus{outline:none;border-color:#6faf7e;box-shadow:0 0 0 3px rgba(111,175,126,.18);}',
+      '.vkp-results{overflow-y:auto;padding:0 14px 14px;}',
+      '.vkp-row{display:flex;align-items:center;gap:10px;padding:8px;border-radius:10px;cursor:pointer;}',
+      '.vkp-row:hover{background:#eef4e4;}',
+      '.vkp-av{width:34px;height:34px;}',
+      '.vkp-empty,.vkp-hint{color:#8fa38f;padding:10px 0;font-size:14px;}'
+    ].join('\n');
+    document.head.appendChild(st);
+  }
+
+  injectVkpStyles();
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', ensureButton);
+  } else {
+    ensureButton();
+  }
 })();
