@@ -3,8 +3,8 @@
   'use strict';
 
   /* ---------- Настройки: впишите те же значения, что были в вашем прежнем common.js ---------- */
-  const API_URL = 'ВСТАВЬТЕ_АДРЕС_ДЕПЛОЯ_APPS_SCRIPT';
-  const KEY = 'ВАШ_СТАРЫЙ_КЛИЕНТСКИЙ_КЛЮЧ'; // можно оставить пустым, если в настройках приложения задан защищённый ключ и в приложении есть sign
+  const API_URL = 'https://script.google.com/macros/s/AKfycbyecXZ0Ju21AVyPMb5ldX_XbeKULK1S_KdLopKokDYHIQHygOtbBYaZIZIzs_Q6jI0ETQ/exec';
+  const KEY = 'posidelki-2026-secret'; // можно оставить пустым, если в настройках приложения задан защищённый ключ и в приложении есть sign
 
   const LS_LAUNCH = 'dolzhokVkLaunch';
   const LS_PROFILE = 'dolzhokVkProfile';
