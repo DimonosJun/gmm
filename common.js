@@ -1,4 +1,4 @@
-/* ===== Должок! ☝️ — общий слой, v34 ===== */
+/* ===== Должок! ☝️ — общий слой, v33 ===== */
 (function () {
   'use strict';
 
@@ -332,19 +332,13 @@
       let done = false;
       const onMsg = function (ev) {
         if (done) return;
-        const org = String(ev.origin || '');
-        /* ответ ContentService приходит с домена googleusercontent.com */
-        if (org.indexOf('google.com') === -1) return;
-        /* сервер шлёт строку JSON — принимаем и строку, и объект */
-        let obj = ev && ev.data;
-        if (typeof obj === 'string') {
-          try { obj = JSON.parse(obj); } catch (e) { return; }
-        }
-        if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return;
+        if (String(ev.origin).indexOf('script.google') === -1) return;
+        const d = ev && ev.data;
+        if (!d || typeof d !== 'object' || Array.isArray(d)) return;
         done = true;
         window.removeEventListener('message', onMsg);
         setTimeout(function () { fr.remove(); }, 500);
-        if (obj.error) reject(new Error(obj.error)); else resolve(obj);
+        if (d.error) reject(new Error(d.error)); else resolve(d);
       };
       window.addEventListener('message', onMsg);
       setTimeout(function () {
