@@ -1,11 +1,4 @@
-/* ===== Должок! ☝️ — общий слой, v28 =====
-   Основа — полная версия (v26) со всем общим слоем: initPage, api, шапка,
-   обвязка, стили. Нормализация фото ВК усилена по итогам тестов:
-     1) убираем подписной параметр u= — он ломает часть ссылок (404);
-     2) ставим cs=50x50 — мелкий вариант существует всегда,
-        крупные (100x100, 200x200) у части фото отсутствуют (404).
-   Профиль запрашивается через мост при каждой загрузке (кэш — только
-   заглушка до ответа), есть whenProfileReady и самопочинка repairMe. */
+/* ===== Должок! ☝️ — общий слой, v31 ===== */
 (function () {
   'use strict';
 
@@ -46,70 +39,18 @@
   if (window.VK_PROFILE && window.VK_USER_ID && String(window.VK_PROFILE.id) !== window.VK_USER_ID) {
     window.VK_PROFILE = null;
   }
+  /* эти глобальные переменные читают страницы при создании компаний */
+  window.VK_USER_NAME = (window.VK_PROFILE && window.VK_PROFILE.name) || '';
+  window.VK_USER_PHOTO = (window.VK_PROFILE && window.VK_PROFILE.photo) || '';
 
-  /* ---------- 2а. Адреса фото ВК: нормализация ---------- */
-  /* Проверено тестами: один и тот же файл открывается с cs=50x50 БЕЗ u=
-     и отдаёт 404 с подписным u= (в любом cs: 100x100, 200x200) — крупные
-     версии у части фото просто не сгенерированы. Поэтому все ссылки на
-     фото ВК, приходящие от моста или из кэша, нормализуем: снимаем u=,
-     ставим cs=50x50. Кастомные data-URL не трогаем. */
-  function fixVkPhoto(u) {
-    if (!u) return '';
-    const s = String(u);
-    if (s.indexOf('data:') === 0) return s;
-    const qi = s.indexOf('?');
-    if (qi < 0) return s;
-    const base = s.slice(0, qi);
-    if (base.indexOf('vkuserphoto') === -1 && base.indexOf('userapi') === -1) return s;
-    const parts = s.slice(qi + 1).split('&').filter(function (p) {
-      return p && p.indexOf('u=') !== 0;
-    });
-    let hasCs = false;
-    for (let i = 0; i < parts.length; i++) {
-      if (parts[i].indexOf('cs=') === 0) { parts[i] = 'cs=50x50'; hasCs = true; break; }
-    }
-    if (!hasCs) parts.push('cs=50x50');
-    return base + '?' + parts.join('&');
-  }
-  window.normVkPhoto = fixVkPhoto;
-
-  window.VK_USER_NAME = '';
-  window.VK_USER_PHOTO = '';
-  if (window.VK_PROFILE) {
-    window.VK_USER_NAME = window.VK_PROFILE.name || '';
-    window.VK_USER_PHOTO = fixVkPhoto(window.VK_PROFILE.photo || '');
-  }
-
-  /* когда профиль готов (или точно не придёт) — чтобы создание компании
-     всегда дождалось настоящего имени владельца */
-  let profileSettled = false, profileDone = null;
-  window.whenProfileReady = new Promise(function (res) { profileDone = res; });
-  function settleProfile() {
-    if (!profileSettled) { profileSettled = true; if (profileDone) profileDone(); }
-  }
-
-  function applyProfile(p) {
-    window.VK_PROFILE = p;
-    window.VK_USER_NAME = (p && p.name) || '';
-    window.VK_USER_PHOTO = fixVkPhoto((p && p.photo) || '');
-    try { sessionStorage.setItem(LS_PROFILE, JSON.stringify(p)); } catch (e) {}
-    updateHeaderAvatar();
-    settleProfile();
-  }
-
-  const LS_REPAIR_PHOTO = 'dolzhokRepairPhoto';
-  function maybeRepair() {
-    if (!window.api || !window.VK_USER_NAME) return;
-    try {
-      if (sessionStorage.getItem(LS_REPAIR_PHOTO) === window.VK_USER_PHOTO) return;
-      sessionStorage.setItem(LS_REPAIR_PHOTO, window.VK_USER_PHOTO);
-    } catch (e) { /* sessionStorage недоступен — чиним при каждой загрузке */ }
-    api('repairMe', { vkName: window.VK_USER_NAME || '', vkPhoto: window.VK_USER_PHOTO || '' })
-      .then(function () {
-        if (typeof window.avatarsChanged === 'function') window.avatarsChanged();
-      })
-      .catch(function () {});
-  }
+  /* обещание готовности профиля: страницы ждут его перед отправкой имени,
+     чтобы не записать в таблицу «Владелец» вместо настоящего имени */
+  let profileReadyResolve = null;
+  window.whenProfileReady = new Promise(function (resolve) { profileReadyResolve = resolve; });
+  window.__profileReady = function (p) {
+    if (profileReadyResolve) { profileReadyResolve(p || null); profileReadyResolve = null; }
+  };
+  if (window.VK_USER_NAME) window.__profileReady(window.VK_PROFILE);
 
   let bridgeReady = null;
   function loadBridge() {
@@ -146,28 +87,53 @@
   }
   window.bridgeSend = bridgeSend;
 
+  function saveProfile(p) {
+    if (p && p.photo) p.photo = normVkPhoto(p.photo);
+    window.VK_PROFILE = p;
+    window.VK_USER_NAME = (p && p.name) || '';
+    window.VK_USER_PHOTO = (p && p.photo) || '';
+    try { sessionStorage.setItem(LS_PROFILE, JSON.stringify(p)); } catch (e) {}
+    updateHeaderAvatar();
+  }
+
   function fetchProfile() {
-    if (!window.VK_USER_ID) { settleProfile(); return; }
+    if (!window.VK_USER_ID) { window.__profileReady(null); return; }
     /* профиль запрашиваем при каждой загрузке: ссылка на фото в ВК подписная
-       (u=...) и со временем перестаёт открываться, а кэш из sessionStorage
-       с устаревшей ссылкой показывает пустой кружок вместо фото */
+       (u=...) и через день-два перестаёт открываться — кэш со старой ссылкой
+       показывал пустой кружок вместо фото */
     bridgeSend('VKWebAppInit', {}).then(function () {
       return bridgeSend('VKWebAppGetUserInfo', {});
     }).then(function (u) {
       if (u && (u.id || u.user_id)) {
-        const photo = fixVkPhoto(u.photo_100 || u.photo_200 || '');
+        const photo = normVkPhoto(u.photo_200 || u.photo_100 || '');
         const name = ((u.first_name || '') + ' ' + (u.last_name || '')).trim();
         if (name) {
-          applyProfile({ id: String(u.id || u.user_id), name: name, photo: photo });
-          maybeRepair();
-        } else { settleProfile(); }
-      } else { settleProfile(); }
-    }).catch(function () { settleProfile(); });
+          saveProfile({ id: String(u.id || u.user_id), name: name, photo: photo });
+          repairMe(photo);
+        }
+      }
+    }).catch(function () {}).then(function () {
+      window.__profileReady(window.VK_PROFILE); /* гарантированно снимаем ожидание */
+    });
+  }
+
+  /* Самопочинка: записи, созданные до того, как клиент начал передавать
+     vkName/vkPhoto, остались с именем «Владелец» и без фото. Дозаполняем их
+     один раз на каждую смену фото профиля. */
+  function repairMe(photo) {
+    if (!window.VK_USER_ID) return;
+    try {
+      if (sessionStorage.getItem('dolzhokRepairedPhoto') === photo) return;
+      api('repairMe', { vkName: window.VK_USER_NAME || '', vkPhoto: photo })
+        .then(function () {
+          try { sessionStorage.setItem('dolzhokRepairedPhoto', photo); } catch (e) {}
+        })
+        .catch(function () {});
+    } catch (e) {}
   }
 
   /* ---------- 3. Шапка «Должок! ☝️» ---------- */
   function initialsFor(name) {
-    /* name может прийти не строкой (число и т.п.) — приводим честно */
     const s = (name === undefined || name === null) ? '' : String(name);
     const n = s.trim();
     return n ? n.charAt(0).toUpperCase() : '?';
@@ -180,14 +146,12 @@
     return '<span class="av-letter">' + esc(initialsFor(p && p.name)) + '</span>';
   }
   window.__mePhotoFail = function (img) {
-    /* ссылка уже нормализована (без u=, cs=50x50): если и она не открылась,
-       честно показываем букву — запасных рабочих вариантов нет */
     const box = img && img.parentNode;
     if (!box) return;
-    img.remove();
     const sp = document.createElement('span');
     sp.className = 'av-letter';
     sp.textContent = initialsFor(window.VK_PROFILE && window.VK_PROFILE.name);
+    img.remove();
     box.appendChild(sp);
   };
 
@@ -209,6 +173,20 @@
     const el = document.getElementById('vk-me');
     if (el) el.innerHTML = meAvatarHtml();
   }
+
+  /* Рабочая ссылка на фото ВК: без подписного u= и с cs=50x50.
+     Крупные рендеры (100x100, 200x200) у части фото отсутствуют
+     (сервер отвечает 404), мелкий вариант существует всегда. */
+  function normVkPhoto(url) {
+    if (!url) return '';
+    let s = String(url);
+    if (s.indexOf('data:') === 0) return s; /* кастомные не трогаем */
+    s = s.replace(/([?&])u=[^&]*&?/, '$1'); /* подпись убираем */
+    if (/cs=/.test(s)) s = s.replace(/cs=[^&]*/, 'cs=50x50');
+    else s += (s.indexOf('?') < 0 ? '?' : '&') + 'cs=50x50';
+    return s.replace(/[?&]+$/, '');
+  }
+  window.normVkPhoto = normVkPhoto;
 
   /* ---------- 4. Аватарки ---------- */
   const avStore = { company: {}, participant: {}, event: {} };
@@ -238,26 +216,64 @@
   async function loadAvatars(companyId) {
     try {
       const d = await api('getAvatars', { companyId: companyId || '' });
-      if (d) {
-        avStore.company = d.company || {};
-        avStore.participant = d.participant || {};
-        avStore.event = d.event || {};
-      }
+      const a = (d && d.avatars) ? d.avatars : (d || {});
+      const norm = function (m) {
+        const out = {};
+        Object.keys(m || {}).forEach(function (k) { out[k] = normVkPhoto(m[k]); });
+        return out;
+      };
+      avStore.company = norm(a.company);
+      avStore.participant = norm(a.participant);
+      avStore.event = norm(a.event);
     } catch (e) {}
   }
 
+  /* Ужимаем картинку до 512px/JPEG: меньше трафик и не упирается в лимит */
+  function resizeToDataUrl(file, cb) {
+    let url = '';
+    try { url = URL.createObjectURL(file); } catch (e) {}
+    const img = new Image();
+    img.onload = function () {
+      if (url) { try { URL.revokeObjectURL(url); } catch (e) {} }
+      try {
+        const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+        const scale = Math.min(1, 512 / Math.max(w, h));
+        const c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(w * scale));
+        c.height = Math.max(1, Math.round(h * scale));
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        cb(c.toDataURL('image/jpeg', 0.85));
+      } catch (e) { cb(null); }
+    };
+    img.onerror = function () {
+      if (url) { try { URL.revokeObjectURL(url); } catch (e) {} }
+      cb(null);
+    };
+    img.src = url;
+  }
+
   function uploadAvatar(type, id, file, companyId, cb) {
-    const reader = new FileReader();
-    reader.onload = function () {
-      api('uploadAvatar', { type: type, id: id, companyId: companyId || '', dataUrl: String(reader.result) }, { dataUrl: true })
+    const send = function (dataUrl) {
+      if (!dataUrl) { if (cb) cb(null); return; }
+      /* действие теперь уходит в POST: раньше терялось, и сервер
+         отвечал «unknown action», а клиент молчал */
+      api('setAvatar', { type: type, id: id, companyId: companyId || '', dataUrl: dataUrl }, { dataUrl: true })
         .then(function (d) {
           if (typeof window.avatarsChanged === 'function') window.avatarsChanged();
           if (cb) cb(d);
         })
         .catch(function () { if (cb) cb(null); });
     };
-    reader.onerror = function () { if (cb) cb(null); };
-    reader.readAsDataURL(file);
+    if (!file) { send(null); return; }
+    try {
+      resizeToDataUrl(file, function (dUrl) {
+        if (dUrl) { send(dUrl); return; }
+        const reader = new FileReader();
+        reader.onload = function () { send(String(reader.result)); };
+        reader.onerror = function () { send(null); };
+        reader.readAsDataURL(file);
+      });
+    } catch (e) { send(null); }
   }
 
   /* ---------- 5. Сервер: JSONP для обычных команд, POST-iframe для аватарок ---------- */
@@ -271,15 +287,19 @@
     } else if (window.VK_USER_ID) {
       out.vk_user_id = window.VK_USER_ID;
     }
-    /* ключ идёт ВСЕГДА, а не только при отсутствии подписи:
-       это запасной вход, если подпись не сошлась на сервере */
+    /* ключ идёт ВСЕГДА: запасной вход, если подпись не сошлась на сервере */
     if (KEY) out.key = KEY;
     return out;
   }
 
   function api(action, params, opts) {
     params = params || {};
-    if (opts && opts.dataUrl) return postViaIframe(params);
+    if (opts && opts.dataUrl) {
+      const body = {};
+      Object.keys(params).forEach(function (k) { body[k] = params[k]; });
+      body.action = action;
+      return postViaIframe(body);
+    }
     return new Promise(function (resolve, reject) {
       const cb = 'dolzhokCb' + (++cbSeq);
       const s = document.createElement('script');
@@ -344,7 +364,7 @@
           done = true;
           window.removeEventListener('message', onMsg);
           fr.remove();
-          resolve(null); // не блокируем интерфейс: страницы перерисуют данные сами
+          resolve(null);
         }
       }, 20000);
       document.body.appendChild(form);
@@ -424,11 +444,26 @@
     document.head.appendChild(st);
   }
 
+  /* Добиваем битые ссылки на фото ВК: при первой ошибке перезапрашиваем
+     рабочим мелким вариантом; инициалы показываем, только если не
+     помогла и вторая попытка. Хук стоит на документе и срабатывает
+     раньше штатных onerror, поэтому картинка не успевает «сломаться». */
+  document.addEventListener('error', function (e) {
+    const img = e.target;
+    if (!(img && img.tagName === 'IMG')) return;
+    const src = img.getAttribute('src') || '';
+    if (!/vkuserphoto\.ru|userapi\.com/.test(src)) return;
+    if (img.dataset.vkRetry) return; /* вторую попытку делаем один раз */
+    img.dataset.vkRetry = '1';
+    e.stopImmediatePropagation();
+    img.src = normVkPhoto(src);
+  }, true);
+
   /* ---------- 8. Старт страницы ---------- */
   async function initPage() {
     injectStyles();
     buildHeader();
-    fetchProfile(); // имя и фото приходят фоном, страницы не ждут
+    fetchProfile(); // имя и фото приходят фоном, но страницы умеют дожидаться (whenProfileReady)
   }
 
   window.api = api;
@@ -443,18 +478,3 @@
   window.cacheSet = cacheSet;
   window.cacheDel = cacheDel;
 })();
-
-// v29: автопочинка битых ссылок на фото ВК (u= и крупные размеры)
-document.addEventListener('error', function (e) {
-  var img = e.target;
-  if (!(img && img.tagName === 'IMG')) return;
-  var src = img.getAttribute('src') || '';
-  if (!/vkuserphoto\.ru|userapi\.com/.test(src)) return;
-  if (img.dataset.vkRetry) return; // вторую попытку делаем один раз
-  img.dataset.vkRetry = '1';
-  e.stopImmediatePropagation(); // не даём onerror заменить картинку на инициалы
-  img.src = src
-    .replace(/([?&])u=[^&]*/, '$1')
-    .replace(/cs=[^&]*/, 'cs=50x50')
-    .replace(/[?&]+$/, '');
-}, true);
