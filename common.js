@@ -1,4 +1,4 @@
-/* ===== Должок! ☝️ — общий слой, v31 ===== */
+/* ===== Должок! ☝️ — общий слой, v33 ===== */
 (function () {
   'use strict';
 
@@ -88,7 +88,6 @@
   window.bridgeSend = bridgeSend;
 
   function saveProfile(p) {
-    if (p && p.photo) p.photo = normVkPhoto(p.photo);
     window.VK_PROFILE = p;
     window.VK_USER_NAME = (p && p.name) || '';
     window.VK_USER_PHOTO = (p && p.photo) || '';
@@ -105,7 +104,7 @@
       return bridgeSend('VKWebAppGetUserInfo', {});
     }).then(function (u) {
       if (u && (u.id || u.user_id)) {
-        const photo = normVkPhoto(u.photo_200 || u.photo_100 || '');
+        const photo = u.photo_200 || u.photo_100 || '';
         const name = ((u.first_name || '') + ' ' + (u.last_name || '')).trim();
         if (name) {
           saveProfile({ id: String(u.id || u.user_id), name: name, photo: photo });
@@ -174,20 +173,6 @@
     if (el) el.innerHTML = meAvatarHtml();
   }
 
-  /* Рабочая ссылка на фото ВК: без подписного u= и с cs=50x50.
-     Крупные рендеры (100x100, 200x200) у части фото отсутствуют
-     (сервер отвечает 404), мелкий вариант существует всегда. */
-  function normVkPhoto(url) {
-    if (!url) return '';
-    let s = String(url);
-    if (s.indexOf('data:') === 0) return s; /* кастомные не трогаем */
-    s = s.replace(/([?&])u=[^&]*&?/, '$1'); /* подпись убираем */
-    if (/cs=/.test(s)) s = s.replace(/cs=[^&]*/, 'cs=50x50');
-    else s += (s.indexOf('?') < 0 ? '?' : '&') + 'cs=50x50';
-    return s.replace(/[?&]+$/, '');
-  }
-  window.normVkPhoto = normVkPhoto;
-
   /* ---------- 4. Аватарки ---------- */
   const avStore = { company: {}, participant: {}, event: {} };
   function avFor(type, id) {
@@ -217,63 +202,65 @@
     try {
       const d = await api('getAvatars', { companyId: companyId || '' });
       const a = (d && d.avatars) ? d.avatars : (d || {});
-      const norm = function (m) {
-        const out = {};
-        Object.keys(m || {}).forEach(function (k) { out[k] = normVkPhoto(m[k]); });
-        return out;
-      };
-      avStore.company = norm(a.company);
-      avStore.participant = norm(a.participant);
-      avStore.event = norm(a.event);
+      avStore.company = a.company || {};
+      avStore.participant = a.participant || {};
+      avStore.event = a.event || {};
     } catch (e) {}
   }
 
-  /* Ужимаем картинку до 512px/JPEG: меньше трафик и не упирается в лимит */
+  /* картинка ужимается до 512px JPEG — быстрее летит и не упирается в лимит 2 МБ */
   function resizeToDataUrl(file, cb) {
-    let url = '';
-    try { url = URL.createObjectURL(file); } catch (e) {}
-    const img = new Image();
-    img.onload = function () {
-      if (url) { try { URL.revokeObjectURL(url); } catch (e) {} }
-      try {
-        const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
-        const scale = Math.min(1, 512 / Math.max(w, h));
-        const c = document.createElement('canvas');
-        c.width = Math.max(1, Math.round(w * scale));
-        c.height = Math.max(1, Math.round(h * scale));
-        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-        cb(c.toDataURL('image/jpeg', 0.85));
-      } catch (e) { cb(null); }
-    };
-    img.onerror = function () {
-      if (url) { try { URL.revokeObjectURL(url); } catch (e) {} }
-      cb(null);
-    };
-    img.src = url;
+    try {
+      const img = new Image();
+      const url = URL.createObjectURL(file);
+      img.onload = function () {
+        try {
+          const max = 512;
+          let w = img.width, h = img.height;
+          if (w > max || h > max) {
+            const k = max / Math.max(w, h);
+            w = Math.round(w * k); h = Math.round(h * k);
+          }
+          const cv = document.createElement('canvas');
+          cv.width = w; cv.height = h;
+          const cx = cv.getContext('2d');
+          cx.fillStyle = '#fff';
+          cx.fillRect(0, 0, w, h);
+          cx.drawImage(img, 0, 0, w, h);
+          URL.revokeObjectURL(url);
+          cb(cv.toDataURL('image/jpeg', 0.85));
+        } catch (e) { URL.revokeObjectURL(url); cb(null); }
+      };
+      img.onerror = function () { URL.revokeObjectURL(url); cb(null); };
+      img.src = url;
+    } catch (e) { cb(null); }
   }
 
   function uploadAvatar(type, id, file, companyId, cb) {
+    const fail = function (why) {
+      setMsg('Не удалось загрузить аватарку: ' + why, true);
+      if (cb) cb(null);
+    };
     const send = function (dataUrl) {
-      if (!dataUrl) { if (cb) cb(null); return; }
-      /* действие теперь уходит в POST: раньше терялось, и сервер
-         отвечал «unknown action», а клиент молчал */
+      if (!dataUrl) { fail('файл не читается'); return; }
       api('setAvatar', { type: type, id: id, companyId: companyId || '', dataUrl: dataUrl }, { dataUrl: true })
         .then(function (d) {
-          if (typeof window.avatarsChanged === 'function') window.avatarsChanged();
-          if (cb) cb(d);
+          if (!d || !d.avatarOk) { fail('сервер не подтвердил сохранение'); return; }
+          loadAvatars(companyId || '').then(function () {
+            if (typeof window.avatarsChanged === 'function') window.avatarsChanged();
+            if (cb) cb(d);
+          });
         })
-        .catch(function () { if (cb) cb(null); });
+        .catch(function (e) { fail((e && e.message) || 'нет связи с сервером'); });
     };
     if (!file) { send(null); return; }
-    try {
-      resizeToDataUrl(file, function (dUrl) {
-        if (dUrl) { send(dUrl); return; }
-        const reader = new FileReader();
-        reader.onload = function () { send(String(reader.result)); };
-        reader.onerror = function () { send(null); };
-        reader.readAsDataURL(file);
-      });
-    } catch (e) { send(null); }
+    resizeToDataUrl(file, function (dUrl) {
+      if (dUrl) { send(dUrl); return; }
+      const reader = new FileReader();
+      reader.onload = function () { send(String(reader.result)); };
+      reader.onerror = function () { send(null); };
+      reader.readAsDataURL(file);
+    });
   }
 
   /* ---------- 5. Сервер: JSONP для обычных команд, POST-iframe для аватарок ---------- */
@@ -294,12 +281,7 @@
 
   function api(action, params, opts) {
     params = params || {};
-    if (opts && opts.dataUrl) {
-      const body = {};
-      Object.keys(params).forEach(function (k) { body[k] = params[k]; });
-      body.action = action;
-      return postViaIframe(body);
-    }
+    if (opts && opts.dataUrl) return postViaIframe(Object.assign({}, params, { action: action }));
     return new Promise(function (resolve, reject) {
       const cb = 'dolzhokCb' + (++cbSeq);
       const s = document.createElement('script');
@@ -326,7 +308,7 @@
   }
 
   function postViaIframe(params) {
-    return new Promise(function (resolve) {
+    return new Promise(function (resolve, reject) {
       const fid = 'dolzhokF' + (++cbSeq);
       const fr = document.createElement('iframe');
       fr.name = fid; fr.style.display = 'none';
@@ -356,7 +338,7 @@
         done = true;
         window.removeEventListener('message', onMsg);
         setTimeout(function () { fr.remove(); }, 500);
-        if (d.error) resolve(null); else resolve(d);
+        if (d.error) reject(new Error(d.error)); else resolve(d);
       };
       window.addEventListener('message', onMsg);
       setTimeout(function () {
@@ -364,7 +346,7 @@
           done = true;
           window.removeEventListener('message', onMsg);
           fr.remove();
-          resolve(null);
+          reject(new Error('Сервер не ответил — попробуйте ещё раз'));
         }
       }, 20000);
       document.body.appendChild(form);
@@ -443,21 +425,6 @@
     ].join('\n');
     document.head.appendChild(st);
   }
-
-  /* Добиваем битые ссылки на фото ВК: при первой ошибке перезапрашиваем
-     рабочим мелким вариантом; инициалы показываем, только если не
-     помогла и вторая попытка. Хук стоит на документе и срабатывает
-     раньше штатных onerror, поэтому картинка не успевает «сломаться». */
-  document.addEventListener('error', function (e) {
-    const img = e.target;
-    if (!(img && img.tagName === 'IMG')) return;
-    const src = img.getAttribute('src') || '';
-    if (!/vkuserphoto\.ru|userapi\.com/.test(src)) return;
-    if (img.dataset.vkRetry) return; /* вторую попытку делаем один раз */
-    img.dataset.vkRetry = '1';
-    e.stopImmediatePropagation();
-    img.src = normVkPhoto(src);
-  }, true);
 
   /* ---------- 8. Старт страницы ---------- */
   async function initPage() {
