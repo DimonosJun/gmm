@@ -443,3 +443,18 @@
   window.cacheSet = cacheSet;
   window.cacheDel = cacheDel;
 })();
+
+// v29: автопочинка битых ссылок на фото ВК (u= и крупные размеры)
+document.addEventListener('error', function (e) {
+  var img = e.target;
+  if (!(img && img.tagName === 'IMG')) return;
+  var src = img.getAttribute('src') || '';
+  if (!/vkuserphoto\.ru|userapi\.com/.test(src)) return;
+  if (img.dataset.vkRetry) return; // вторую попытку делаем один раз
+  img.dataset.vkRetry = '1';
+  e.stopImmediatePropagation(); // не даём onerror заменить картинку на инициалы
+  img.src = src
+    .replace(/([?&])u=[^&]*/, '$1')
+    .replace(/cs=[^&]*/, 'cs=50x50')
+    .replace(/[?&]+$/, '');
+}, true);
