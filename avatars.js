@@ -11,19 +11,33 @@
     const cls = 'avatar av-' + (size || 'md');
     const letter = esc(initialsFor(name));
     if (url) {
+      /* сразу отдаём рабочую форму ссылки ВК (без u=, с cs=50x50) */
+      const src = (typeof normVkPhoto === 'function') ? normVkPhoto(url) : url;
       return '<span class="' + cls + '" data-letter="' + letter + '">' +
-        '<img src="' + esc(url) + '" alt="" onerror="window.__avImgFail && window.__avImgFail(this)"></span>';
+        '<img src="' + esc(src) + '" alt="" onerror="window.__avImgFail && window.__avImgFail(this)"></span>';
     }
     return '<span class="' + cls + '"><span class="av-letter">' + letter + '</span></span>';
   }
+  /* Ошибка загрузки фото. Хук из photos.js на этой же ошибке перезапрашивает
+     картинку в рабочем виде — не сносим её раньше времени: инициалы только
+     если починить не удалось (вторая ошибка). */
   window.__avImgFail = function (img) {
     const box = img && img.parentNode;
     if (!box) return;
-    img.remove();
-    const sp = document.createElement('span');
-    sp.className = 'av-letter';
-    sp.innerHTML = box.getAttribute('data-letter') || '?';
-    box.appendChild(sp);
+    function dropToLetter() {
+      img.remove();
+      const sp = document.createElement('span');
+      sp.className = 'av-letter';
+      sp.innerHTML = box.getAttribute('data-letter') || '?';
+      box.appendChild(sp);
+    }
+    const ds = img.dataset;
+    if (ds && ds.vkRetry) {
+      if (ds.vkDone) { dropToLetter(); return; }
+      ds.vkDone = '1';
+      return;
+    }
+    dropToLetter();
   };
 
   async function loadAvatars(companyId) {

@@ -45,18 +45,31 @@ function initialsFor(name) {
 function meAvatarHtml() {
   const p = window.VK_PROFILE;
   if (p && p.photo) {
-    return '<img class="me-photo" src="' + esc(p.photo) + '" alt="" onerror="window.__mePhotoFail && window.__mePhotoFail(this)">';
+    const src = (typeof normVkPhoto === 'function') ? normVkPhoto(p.photo) : p.photo;
+    return '<img class="me-photo" src="' + esc(src) + '" alt="" onerror="window.__mePhotoFail && window.__mePhotoFail(this)">';
   }
   return '<span class="av-letter">' + esc(initialsFor(p && p.name)) + '</span>';
 }
+/* Ошибка загрузки фото в шапке. Хук из photos.js на этой же ошибке
+   перезапрашивает картинку в рабочем виде — не сносим её раньше времени:
+   инициалы ставим только если починить не удалось (вторая ошибка). */
 window.__mePhotoFail = function (img) {
   const box = img && img.parentNode;
   if (!box) return;
-  const sp = document.createElement('span');
-  sp.className = 'av-letter';
-  sp.textContent = initialsFor(window.VK_PROFILE && window.VK_PROFILE.name);
-  img.remove();
-  box.appendChild(sp);
+  function dropToLetter() {
+    const sp = document.createElement('span');
+    sp.className = 'av-letter';
+    sp.textContent = initialsFor(window.VK_PROFILE && window.VK_PROFILE.name);
+    img.remove();
+    box.appendChild(sp);
+  }
+  const ds = img.dataset;
+  if (ds && ds.vkRetry) {
+    if (ds.vkDone) { dropToLetter(); return; }
+    ds.vkDone = '1';
+    return;
+  }
+  dropToLetter();
 };
 
 function buildHeader() {
