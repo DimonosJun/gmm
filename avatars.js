@@ -77,22 +77,50 @@
     } catch (e) { cb(null); }
   }
 
+  function refreshStore(companyId) {
+    return api('getAvatars', { companyId: companyId || '' }).then(function (r) {
+      const a = (r && r.avatars) ? r.avatars : (r || {});
+      avStore.company = a.company || {};
+      avStore.participant = a.participant || {};
+      avStore.event = a.event || {};
+    }).catch(function () {});
+  }
+
   function uploadAvatar(type, id, file, companyId, cb) {
     const fail = function (why) {
       setMsg('Не удалось загрузить аватарку: ' + why, true);
       if (cb) cb(null);
     };
+    const succeed = function (d) {
+      setMsg('');
+      if (typeof window.avatarsChanged === 'function') window.avatarsChanged();
+      if (cb) cb(d || { ok: true });
+    };
+    /* POST-ответ от Apps Script до страницы не доходит (вложенная обёртка),
+       поэтому сохранение проверяем по факту: появилась ли аватарка в карте.
+       «Не ответил» — не значит «не сохранилось». */
+    const verify = function (attempt) {
+      refreshStore(companyId || '').then(function () {
+        const url = avFor(type, id);
+        if (url) { succeed({ ok: true, avatarOk: true, url: url }); return; }
+        if (attempt >= 6) {
+          fail('сервер не подтвердил сохранение — проверьте аватарку через минуту');
+          return;
+        }
+        setTimeout(function () { verify(attempt + 1); }, 2000);
+      });
+    };
     const send = function (dataUrl) {
       if (!dataUrl) { fail('файл не читается'); return; }
       api('setAvatar', { type: type, id: id, companyId: companyId || '', dataUrl: dataUrl }, { dataUrl: true })
         .then(function (d) {
-          if (!d || !d.avatarOk) { fail('сервер не подтвердил сохранение'); return; }
-          loadAvatars(companyId || '').then(function () {
-            if (typeof window.avatarsChanged === 'function') window.avatarsChanged();
-            if (cb) cb(d);
-          });
+          if (d && d.avatarOk) { /* быстрый путь: подтверждение всё же дошло */
+            refreshStore(companyId || '').then(function () { succeed(d); });
+          } else {
+            verify(0);
+          }
         })
-        .catch(function (e) { fail((e && e.message) || 'нет связи с сервером'); });
+        .catch(function () { verify(0); }); /* ошибка транспорта — проверим факт */
     };
     if (!file) { send(null); return; }
     resizeToDataUrl(file, function (dUrl) {
