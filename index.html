@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Посиделки — компании</title>
+<link rel="stylesheet" href="./style.css?v=21">
+</head>
+<body>
+  <div id="msg" class="msg"></div>
+  <div id="boot" class="boot"><span class="spinner"></span> Загружаю компании…</div>
+  <div id="main" style="display:none">
+    <div class="card">
+      <div class="hrow">
+        <h2>Мои компании</h2>
+        <span id="loading" style="display:none"><span class="spinner"></span></span>
+      </div>
+      <div id="company-list"></div>
+    </div>
+    <div class="card">
+      <div class="inline">
+        <input id="new-company" placeholder="Название компании">
+        <input id="new-owner" placeholder="Ваше имя">
+        <button id="create-company">Создать</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="browser.min.js?v=1"></script>
+  <script src="core.js?v=1"></script>
+  <script src="vk-auth.js?v=1"></script>
+  <script src="photos.js?v=1"></script>
+  <script src="ui.js?v=1"></script>
+  <script src="avatars.js?v=1"></script>
+  <script src="companies.js?v=22"></script>
+</body>
+</html>

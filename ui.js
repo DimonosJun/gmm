@@ -1,0 +1,133 @@
+'use strict';
+
+/* ===== Должок! — общий интерфейс: шапка, сообщения, кэш, стили ===== */
+/* ---------- 6. Мелкая обвязка, которой пользуются все экраны ---------- */
+window.$ = window.$ || function (id) { return document.getElementById(id); };
+function esc(s) {
+  return String(s === undefined || s === null ? '' : s)
+    .replace(/[&<>"']/g, function (c) {
+      return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c];
+    });
+}
+window.esc = esc;
+
+function setLoading(v) {
+  const el = document.getElementById('loading');
+  if (el) el.style.display = v ? 'block' : 'none';
+}
+function setMsg(text, isErr) {
+  let el = document.getElementById('msg');
+  if (!el) el = document.querySelector('.msg');
+  if (el) {
+    el.textContent = text || '';
+    el.className = 'msg' + (isErr ? ' err' : '');
+  }
+}
+function cacheGet(key) {
+  try {
+    const raw = sessionStorage.getItem('dolzhokCache:' + key);
+    return raw ? JSON.parse(raw) : null;
+  } catch (e) { return null; }
+}
+function cacheSet(key, v) {
+  try { sessionStorage.setItem('dolzhokCache:' + key, JSON.stringify({ v: v, t: Date.now() })); } catch (e) {}
+}
+function cacheDel(key) {
+  try { sessionStorage.removeItem('dolzhokCache:' + key); } catch (e) {}
+}
+
+/* ---------- 3. Шапка «Должок! ☝️» ---------- */
+function initialsFor(name) {
+  const s = (name === undefined || name === null) ? '' : String(name);
+  const n = s.trim();
+  return n ? n.charAt(0).toUpperCase() : '?';
+}
+function meAvatarHtml() {
+  const p = window.VK_PROFILE;
+  if (p && p.photo) {
+    return '<img class="me-photo" src="' + esc(p.photo) + '" alt="" onerror="window.__mePhotoFail && window.__mePhotoFail(this)">';
+  }
+  return '<span class="av-letter">' + esc(initialsFor(p && p.name)) + '</span>';
+}
+window.__mePhotoFail = function (img) {
+  const box = img && img.parentNode;
+  if (!box) return;
+  const sp = document.createElement('span');
+  sp.className = 'av-letter';
+  sp.textContent = initialsFor(window.VK_PROFILE && window.VK_PROFILE.name);
+  img.remove();
+  box.appendChild(sp);
+};
+
+function buildHeader() {
+  if (document.querySelector('.app-header')) return;
+  const isIndex = !!document.getElementById('company-list');
+  const h = document.createElement('div');
+  h.className = 'app-header';
+  h.innerHTML =
+    (isIndex ? '<span class="app-spacer"></span>' : '<button class="app-back" type="button" title="Назад">\u2190</button>') +
+    '<span class="app-title">Должок! ☝️</span>' +
+    '<span class="app-avatar" id="vk-me">' + meAvatarHtml() + '</span>';
+  document.body.insertBefore(h, document.body.firstChild);
+  const back = h.querySelector('.app-back');
+  if (back) back.addEventListener('click', function () { history.back(); });
+  updateHeaderAvatar();
+}
+function updateHeaderAvatar() {
+  const el = document.getElementById('vk-me');
+  if (el) el.innerHTML = meAvatarHtml();
+}
+
+/* ---------- 7. Стили шапки, аватарок, снежинки ---------- */
+function injectStyles() {
+  if (document.getElementById('dolzhok-common-style')) return;
+  const st = document.createElement('style');
+  st.id = 'dolzhok-common-style';
+  st.textContent = [
+    '.app-header{display:flex;align-items:center;gap:8px;padding:10px 4px 14px;}',
+    '.app-title{margin:0 auto;font-size:22px;font-weight:700;color:#fff;white-space:nowrap;',
+      'background:linear-gradient(90deg,#5a9e6f,#7a9a6d);padding:4px 14px;border-radius:10px;',
+      'box-shadow:0 2px 6px rgba(58,110,70,.25);}',
+    '.app-spacer{width:34px;flex:0 0 auto;}',
+    '.app-back{background:none;color:#2c3a2f;font-size:24px;line-height:1;padding:4px 10px;box-shadow:none;}',
+    '.app-back:hover{background:#edf4e8;transform:none;box-shadow:none;}',
+    '.app-avatar{width:34px;height:34px;border-radius:50%;overflow:hidden;flex:0 0 auto;',
+      'background:#fff;display:flex;align-items:center;justify-content:center;',
+      'box-shadow:0 1px 4px rgba(58,92,63,.18);}',
+    '.me-photo{width:100%;height:100%;object-fit:cover;display:block;}',
+    '.avatar{display:inline-flex;align-items:center;justify-content:center;border-radius:50%;overflow:hidden;',
+      'flex:0 0 auto;background:#e7f0dd;color:#3f7a4f;font-weight:600;}',
+    '.av-sm{width:22px;height:22px;font-size:12px;}',
+    '.av-md{width:34px;height:34px;font-size:15px;}',
+    '.av-lg{width:48px;height:48px;font-size:20px;}',
+    '.avatar img{width:100%;height:100%;object-fit:cover;display:block;}',
+    '.av-letter{width:100%;height:100%;display:flex;align-items:center;justify-content:center;}',
+    '.chip-sm.guest-chip{background:#efe7d6;color:#8a6d1a;font-weight:600;}',
+    '.snow-btn{background:#4a90d9;box-shadow:0 2px 5px rgba(58,92,150,.22);position:relative;}',
+    '.snow-btn:hover{background:#3d7fc7;box-shadow:0 3px 8px rgba(58,92,150,.28);}',
+    '.snow-btn.snow-green{background:#5a9e6f;box-shadow:0 2px 5px rgba(58,110,70,.22);}',
+    '.snow-btn.snow-green:hover{background:#519166;box-shadow:0 3px 8px rgba(58,110,70,.28);}',
+    '.snow-btn::after{content:attr(data-tip);position:absolute;top:calc(100% + 6px);left:50%;',
+      'transform:translateX(-50%);background:#2c3a2f;color:#fff;font-size:12px;padding:4px 9px;',
+      'border-radius:8px;white-space:nowrap;opacity:0;pointer-events:none;transition:opacity .15s;z-index:60;}',
+    '.snow-btn:hover::after{opacity:1;}'
+  ].join('\n');
+  document.head.appendChild(st);
+}
+
+/* ---------- 8. Старт страницы ---------- */
+async function initPage() {
+  injectStyles();
+  buildHeader();
+  fetchProfile(); // имя и фото приходят фоном, но страницы умеют дожидаться (whenProfileReady)
+}
+
+window.esc = esc;
+window.setLoading = setLoading;
+window.setMsg = setMsg;
+window.cacheGet = cacheGet;
+window.cacheSet = cacheSet;
+window.cacheDel = cacheDel;
+window.initialsFor = initialsFor;
+window.updateHeaderAvatar = updateHeaderAvatar;
+window.initPage = initPage;
