@@ -11,33 +11,19 @@
     const cls = 'avatar av-' + (size || 'md');
     const letter = esc(initialsFor(name));
     if (url) {
-      /* сразу отдаём рабочую форму ссылки ВК (без u=, с cs=50x50) */
-      const src = (typeof normVkPhoto === 'function') ? normVkPhoto(url) : url;
       return '<span class="' + cls + '" data-letter="' + letter + '">' +
-        '<img src="' + esc(src) + '" alt="" onerror="window.__avImgFail && window.__avImgFail(this)"></span>';
+        '<img src="' + esc(url) + '" alt="" onerror="window.__avImgFail && window.__avImgFail(this)"></span>';
     }
     return '<span class="' + cls + '"><span class="av-letter">' + letter + '</span></span>';
   }
-  /* Ошибка загрузки фото. Хук из photos.js на этой же ошибке перезапрашивает
-     картинку в рабочем виде — не сносим её раньше времени: инициалы только
-     если починить не удалось (вторая ошибка). */
   window.__avImgFail = function (img) {
     const box = img && img.parentNode;
     if (!box) return;
-    function dropToLetter() {
-      img.remove();
-      const sp = document.createElement('span');
-      sp.className = 'av-letter';
-      sp.innerHTML = box.getAttribute('data-letter') || '?';
-      box.appendChild(sp);
-    }
-    const ds = img.dataset;
-    if (ds && ds.vkRetry) {
-      if (ds.vkDone) { dropToLetter(); return; }
-      ds.vkDone = '1';
-      return;
-    }
-    dropToLetter();
+    img.remove();
+    const sp = document.createElement('span');
+    sp.className = 'av-letter';
+    sp.innerHTML = box.getAttribute('data-letter') || '?';
+    box.appendChild(sp);
   };
 
   async function loadAvatars(companyId) {
@@ -77,50 +63,41 @@
     } catch (e) { cb(null); }
   }
 
-  function refreshStore(companyId) {
-    return api('getAvatars', { companyId: companyId || '' }).then(function (r) {
-      const a = (r && r.avatars) ? r.avatars : (r || {});
-      avStore.company = a.company || {};
-      avStore.participant = a.participant || {};
-      avStore.event = a.event || {};
-    }).catch(function () {});
-  }
-
   function uploadAvatar(type, id, file, companyId, cb) {
     const fail = function (why) {
       setMsg('Не удалось загрузить аватарку: ' + why, true);
       if (cb) cb(null);
     };
-    const succeed = function (d) {
-      setMsg('');
-      if (typeof window.avatarsChanged === 'function') window.avatarsChanged();
-      if (cb) cb(d || { ok: true });
-    };
-    /* POST-ответ от Apps Script до страницы не доходит (вложенная обёртка),
-       поэтому сохранение проверяем по факту: появилась ли аватарка в карте.
-       «Не ответил» — не значит «не сохранилось». */
-    const verify = function (attempt) {
-      refreshStore(companyId || '').then(function () {
-        const url = avFor(type, id);
-        if (url) { succeed({ ok: true, avatarOk: true, url: url }); return; }
-        if (attempt >= 6) {
-          fail('сервер не подтвердил сохранение — проверьте аватарку через минуту');
-          return;
-        }
-        setTimeout(function () { verify(attempt + 1); }, 2000);
-      });
-    };
+    /* Подтверждение сохранения: ответ на POST до клиента не доходит,
+       поэтому смотрим на факт — появилась ли на сервере НОВАЯ ссылка
+       на картинку (она меняется при каждой загрузке). Опрос до 15 секунд. */
+    function confirmSave(before, d) {
+      let tries = 0;
+      const tick = function () {
+        loadAvatars(companyId || '').then(function () {
+          const now = avFor(type, id);
+          if (now && now !== before) {
+            setMsg('');
+            if (typeof window.avatarsChanged === 'function') window.avatarsChanged();
+            if (cb) cb(d || { ok: true, avatarOk: true, type: type, id: String(id), url: now });
+            return;
+          }
+          tries++;
+          if (tries < 8) setTimeout(tick, 2000);
+          else fail('сервер не подтвердил сохранение — проверьте аватарку через минуту');
+        });
+      };
+      tick();
+    }
     const send = function (dataUrl) {
       if (!dataUrl) { fail('файл не читается'); return; }
+      const before = avFor(type, id);
       api('setAvatar', { type: type, id: id, companyId: companyId || '', dataUrl: dataUrl }, { dataUrl: true })
         .then(function (d) {
-          if (d && d.avatarOk) { /* быстрый путь: подтверждение всё же дошло */
-            refreshStore(companyId || '').then(function () { succeed(d); });
-          } else {
-            verify(0);
-          }
+          if (d && d.avatarOk) return confirmSave(before, d);
+          confirmSave(before, null); /* ответ нечитаем — сохранение подтверждаем опросом */
         })
-        .catch(function () { verify(0); }); /* ошибка транспорта — проверим факт */
+        .catch(function (e) { fail((e && e.message) || 'нет связи с сервером'); });
     };
     if (!file) { send(null); return; }
     resizeToDataUrl(file, function (dUrl) {

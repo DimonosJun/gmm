@@ -1,6 +1,6 @@
 'use strict';
 
-/* ===== Должок! — интеграция с таблицей (Google Apps Script) ===== */
+/* ===== Посиделки — интеграция с таблицей (Google Apps Script), v6 ===== */
 const API_URL = 'https://script.google.com/macros/s/AKfycbyecXZ0Ju21AVyPMb5ldX_XbeKULK1S_KdLopKokDYHIQHygOtbBYaZIZIzs_Q6jI0ETQ/exec';
 const KEY = 'posidelki-2026-secret';
 
@@ -20,9 +20,10 @@ function authParams() {
   return out;
 }
 
+/* обычные команды — JSONP (GET), он здесь работает стабильно */
 function api(action, params, opts) {
   params = params || {};
-  if (opts && opts.dataUrl) return postViaIframe(Object.assign({}, params, { action: action }));
+  if (opts && opts.dataUrl) return postUpload(Object.assign({}, params, { action: action }));
   return new Promise(function (resolve, reject) {
     const cb = 'dolzhokCb' + (++cbSeq);
     const s = document.createElement('script');
@@ -48,59 +49,62 @@ function api(action, params, opts) {
   });
 }
 
-/* POST с картинкой через скрытый iframe.
-   ВАЖНО: ответ Apps Script приходит внутри его вложенной обёртки, поэтому
-   postMessage из ответа до нашей страницы чаще всего НЕ доходит вовсе.
-   Поэтому результат здесь «неизвестен», а не ошибка: подтверждение
-   сохранения вызывающий код проверяет отдельно (см. avatars.js). */
-function postViaIframe(params) {
+/* POST с картинкой. Ответ Apps Script из мини-приложения ВК не читается
+   (Google отдаёт его на адрес, куда iframe ВК ходить запрещён — в консоли
+   это 403 на echo), поэтому результат здесь «неизвестен»: факт сохранения
+   подтверждает опрос getAvatars в avatars.js.
+   Отправка: сначала fetch с телом формы (не зависит от форм и iframe),
+   при отказе (CSP или старый браузер) — скрытая форма в iframe. */
+function postUpload(params) {
   return new Promise(function (resolve) {
-    const fid = 'dolzhokF' + (++cbSeq);
-    const fr = document.createElement('iframe');
-    fr.name = fid;
-    fr.style.display = 'none';
-    fr.setAttribute('aria-hidden', 'true');
-    document.body.appendChild(fr);
-    const form = document.createElement('form');
-    form.method = 'POST';
-    form.action = API_URL;
-    form.target = fid;
-    form.style.display = 'none';
-    Object.keys(params).forEach(function (k) {
-      const i = document.createElement('input');
-      i.type = 'hidden'; i.name = k; i.value = String(params[k]);
-      form.appendChild(i);
-    });
-    const auth = authParams();
-    Object.keys(auth).forEach(function (k) {
-      const i = document.createElement('input');
-      i.type = 'hidden'; i.name = k; i.value = String(auth[k]);
-      form.appendChild(i);
-    });
     let done = false;
-    function finish(msg) {
+    function finish(d) {
       if (done) return;
       done = true;
-      clearTimeout(timer);
       window.removeEventListener('message', onMsg);
-      setTimeout(function () { if (fr.parentNode) fr.remove(); }, 500);
-      /* msg = null — ответ не прочитан, но запрос мог пройти: пусть проверит */
-      resolve(msg || null);
+      resolve(d || { unknown: true });
     }
+    /* если ответ всё же дойдёт postMessage (вне ВК это рабочий путь) */
     function onMsg(ev) {
-      if (done) return;
       let d = ev && ev.data;
       if (typeof d === 'string') { try { d = JSON.parse(d); } catch (e2) { d = null; } }
       if (!d || typeof d !== 'object' || Array.isArray(d)) return;
+      if (!(d.ok || d.error || d.avatarOk)) return;
       finish(d);
     }
     window.addEventListener('message', onMsg);
-    /* если бы postMessage доходил — он приходит сразу после загрузки ответа;
-       даём ему секунду на всякий случай, потом считаем результат неизвестным */
-    fr.onload = function () { setTimeout(function () { finish(null); }, 1000); };
-    const timer = setTimeout(function () { finish(null); }, 30000);
-    document.body.appendChild(form);
-    form.submit();
+
+    /* запасной путь: скрытая форма */
+    function formSend() {
+      try {
+        const fid = 'dolzhokF' + (++cbSeq);
+        const fr = document.createElement('iframe');
+        fr.name = fid; fr.style.display = 'none'; fr.setAttribute('aria-hidden', 'true');
+        document.body.appendChild(fr);
+        const form = document.createElement('form');
+        form.method = 'POST'; form.action = API_URL; form.target = fid; form.style.display = 'none';
+        Object.keys(params).forEach(function (k) {
+          const i = document.createElement('input');
+          i.type = 'hidden'; i.name = k; i.value = String(params[k]);
+          form.appendChild(i);
+        });
+        document.body.appendChild(form);
+        form.submit();
+        setTimeout(function () { finish(); }, 5000);
+      } catch (e) { finish(); }
+    }
+
+    /* основной путь: fetch, Content-Type формируется автоматически и это
+       application/x-www-form-urlencoded — сервер получит всё в e.parameter */
+    let fell = false;
+    try {
+      fetch(API_URL, { method: 'POST', mode: 'no-cors', body: new URLSearchParams(params) })
+        .then(function () { finish(); })
+        .catch(function () { if (!fell) { fell = true; formSend(); } });
+    } catch (e) { formSend(); }
+
+    /* общая страховка: промис в любом случае завершится */
+    setTimeout(function () { finish(); }, 12000);
   });
 }
 
