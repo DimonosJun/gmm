@@ -1,7 +1,7 @@
 'use strict';
 
 /* ===== Посиделки — интеграция с таблицей (Google Apps Script), v6 ===== */
-const API_URL = 'https://script.google.com/macros/s/AKfycbyecXZ0Ju21AVyPMb5ldX_XbeKULK1S_KdLopKokDYHIQHygOtbBYaZIZIzs_Q6jI0ETQ/exec';
+const API_URL = 'https://script.google.com/macros/s/AKfycbwsC0TaRZRvp1OyE7J7hhcA0uTmxFXFn6q8E_Mb_Y2MK13bInNnvMPiTyGCk_jTRQepqw/exec';
 const KEY = 'posidelki-2026-secret';
 
 let cbSeq = 0;
