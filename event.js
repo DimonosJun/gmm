@@ -243,7 +243,6 @@ function render() {
             (Number(av.eff[pid].weight) !== 1 ? ' <span class="muted">вес ' + av.eff[pid].weight + '</span>' : '') +
           '</span>' +
         '</span>' +
-          (Number(av.eff[pid].weight) !== 1 ? ' <span class="muted">вес ' + av.eff[pid].weight + '</span>' : '') +
         '</span>' +
         (editable ? '<button class="icon-btn" data-act="d-edit" data-id="' + esc(pid) + '" title="Редактировать">✎</button>' : '') +
         (editable ? '<button class="icon-btn" data-act="add-one" data-id="' + esc(pid) + '" title="Добавить отдельно">＋</button>' : '') +
@@ -260,7 +259,6 @@ function render() {
             (Number(av.eff[pid].weight) !== 1 ? ' <span class="muted">вес ' + av.eff[pid].weight + '</span>' : '') +
           '</span>' +
         '</span>' +
-            (Number(av.eff[pid].weight) !== 1 ? ' <span class="muted">вес ' + av.eff[pid].weight + '</span>' : '') +
           '</span>' +
           (editable ? '<button class="icon-btn" data-act="d-edit" data-id="' + esc(pid) + '" title="Редактировать">✎</button>' : '') +
           (editable ? '<button class="icon-btn" data-act="add-one" data-id="' + esc(pid) + '" title="Добавить отдельно">＋</button>' : '') +

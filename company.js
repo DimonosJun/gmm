@@ -4,6 +4,17 @@
 const companyId = new URLSearchParams(location.search).get('id');
 const state = { company: null, editP: null, editF: null, editName: false, payerPick: null };
 
+let ready = false;
+// снять загрузочный экран, если он есть в разметке (как boot/main на встрече)
+function unblock() {
+  if (ready) return;
+  ready = true;
+  const b = $('boot');
+  const m = $('main');
+  if (b) b.style.display = 'none';
+  if (m) m.style.display = 'block';
+}
+
 function pName(id) {
   const p = (state.company && state.company.participants || []).find(x => x.id === id);
   return p ? p.name : '?';
@@ -19,27 +30,67 @@ function pPhoto(id) {
 function applyCompany(d) {
   if (d && d.participants) {
     state.company = d;
-    cacheSet('company:' + companyId, d);
+    Cache.store.set('company:' + companyId, d);
     renderCompany();
   }
 }
 
+// --- Прогрев двух последних встреч ---
+
+// дата встречи из колонки created листа Events
+function evTime(e) {
+  const s = (e && (e.created || e.createdAt)) || '';
+  if (!s) return 0;
+  const t = Date.parse(s);
+  if (!isNaN(t)) return t;
+  const m = String(s).match(/(\d{1,2})\.(\d{1,2})\.(\d{4})/);
+  return m ? new Date(+m[3], +m[2] - 1, +m[1]).getTime() : 0;
+}
+
+// в фоне тянем две последние встречи в кэш,
+// чтобы открытие встречи было мгновенным даже с первого раза
+function warmEvents() {
+  const c = state.company;
+  if (!c) return;
+  const evs = (c.events || c.eventList || []).filter(function (e) { return e && e.id; });
+  if (!evs.length) return;
+  const latest = evs.slice().sort(function (a, b) { return evTime(b) - evTime(a); }).slice(0, 2);
+  console.log('dolzhok: прогрев встреч', latest.map(function (e) { return e.id; }).join(', '));
+  latest.forEach(function (e) {
+    const key = 'event:' + e.id;
+    if (Cache.store.fresh(key)) return; // уже свежая — таблицу не дёргаем
+    api('getEvent', { eventId: e.id, companyId: companyId })
+      .then(function (d) {
+        if (d && d.company && d.attendees) Cache.store.set(key, d);
+      })
+      .catch(function () { /* прогрев не обязателен, молча пропускаем */ });
+  });
+}
+
 async function reload(force) {
   const key = 'company:' + companyId;
-  const entry = cacheGet(key);
-  if (entry) { state.company = entry.v; renderCompany(); }
-  setLoading(true);
+  const entry = Cache.store.peek(key);
+  const has = entry && entry.v && entry.v.participants;
+  if (has) {
+    state.company = entry.v;
+    renderCompany();
+    if (!force) unblock(); // данные уже на экране, сеть не ждём
+  }
+  if (has && !force && Cache.store.fresh(key)) { warmEvents(); return; }
+  if (!has) setLoading(true);
   try {
     const d = await api('getCompany', { companyId: companyId });
     state.company = d;
-    cacheSet(key, d);
+    Cache.store.set(key, d);
     setMsg('');
   } catch (e) {
-    if (entry) setMsg('Нет связи — показаны сохранённые данные');
+    if (has) setMsg('Нет связи — показаны сохранённые данные');
     else setMsg('Ошибка: ' + e.message, true);
   } finally {
     setLoading(false);
     renderCompany();
+    if (!has) unblock();
+    warmEvents();
   }
 }
 
@@ -242,8 +293,8 @@ $('delete-company').addEventListener('click', async function () {
   setLoading(true);
   try {
     await api('deleteCompany', { companyId: companyId });
-    cacheDel('company:' + companyId);
-    cacheDel('companies');
+    Cache.store.remove('company:' + companyId);
+    Cache.store.remove('companies');
     location.href = './index.html';
   } catch (e) {
     setMsg('Ошибка: ' + e.message, true);
@@ -276,6 +327,7 @@ $('create-event').addEventListener('click', async function () {
   try {
     const d = await api('createEvent', { companyId: companyId, name: name });
     if (d && d.id) {
+      Cache.store.remove('company:' + companyId);
       location.href = './event.html?companyId=' + encodeURIComponent(companyId) + '&id=' + encodeURIComponent(d.id);
       return;
     }
@@ -302,5 +354,6 @@ $('create-event').addEventListener('click', async function () {
   }
   loadAvatars('').then(function () { renderCompany(); });
   await reload(false);
+  setTimeout(unblock, 20000);
 })();
 window.avatarsChanged = function () { renderCompany(); };
