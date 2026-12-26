@@ -292,8 +292,9 @@ function render() {
           state.ev.attendees.some(a => a.participantId === pid)).length;
         return '<div class="row">' +
                     '<span class="row-title">' + esc(p.note || 'Без названия') +
-            ' <span class="muted av-wrap">' + avatarHtml(avFor('participant', p.buyerId) || pPhoto(p.buyerId), p.buyerName || '?', 'sm') +
-            esc(p.buyerName || '?') + '</span>' +
+            ' <span class="muted av-wrap"><span class="av-tip" title="Купил: ' + esc(p.buyerName || '?') + '">' +
+            avatarHtml(avFor('participant', p.buyerId) || pPhoto(p.buyerId), p.buyerName || '?', 'sm') +
+            '</span></span>' +
             (notEaten ? ' <span class="chip-sm">не ели: ' + notEaten + '</span>' : '') +
           '</span>' +
           '<span class="pu-amount">' + p.amount.toLocaleString('ru-RU') + ' ₽</span>' +
