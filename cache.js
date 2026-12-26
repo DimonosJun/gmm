@@ -1,14 +1,17 @@
 'use strict';
 
-/* ===== Должок! — кэш и заставка загрузки, v2 =====
-   1) Хранилище: READ-ответы api складываются в localStorage,
-      чтобы следующим шагом показывать экраны мгновенно из кэша.
-   2) Заставка «стакан сока» — только на холодном старте: сок убывает
-      по реальным ответам сервера, отрисовка догоняет плавно; при
-      подвисании сети стакан вздрагивает; при ошибке — сообщение и
-      кнопка «Повторить». На тёплом старте — маленький индикатор в углу.
-   3) v2: страницы вызывают cacheGet/cacheSet/cacheDel/isFresh —
-      добавлены совместимые обёртки над тем же хранилищем.
+/* ===== Должок! — кэш, заставка и прогрев, v7 =====
+   1) Хранилище: READ-ответы api складываются в localStorage.
+      Чтение ищет запись и в «чужом» скоупе (id пользователя ВК
+      созревает в разное время) — берём самую свежую.
+   2) Заставка «стакан сока» — на КАЖДОМ запуске страницы (и на первом,
+      и на внутренних переходах). Гаснет, как только экран отрисован
+      (при живом кэше — почти мгновенно), при ошибке сети — экран
+      «Повторить».
+   3) Прогрев: в фоне запрашиваются все компании пользователя,
+      данные каждой компании и две последние её встречи
+      (участники, семьи, покупки и аватарки приходят внутри этих
+      ответов). К моменту клика всё уже в кэше.
 */
 
 (function () {
@@ -38,19 +41,19 @@
 
   function fullKey(key) { return CACHE_PREFIX + cacheUserKey() + '|' + key; }
 
-  /* базовый поиск: сначала свой скоуп, затем любой другой (id пользователя ВК
-     бывает ещё не готов в момент чтения — тогда запись могла лечь в anon) */
-  function findEntry(key) {
-    const cur = lsGet(fullKey(key));
-    if (cur) return cur;
+  /* чтение с поиском по всем скоупам: если в своём нет — берём самую свежую */
+  function readAnyScope(key) {
+    const own = lsGet(fullKey(key));
+    if (own) return own;
     try {
-      const suffix = '|' + key;
       let best = null;
       for (let i = 0; i < localStorage.length; i++) {
         const k = localStorage.key(i);
-        if (!k || k.lastIndexOf(CACHE_PREFIX, 0) !== 0 || k.slice(-suffix.length) !== suffix) continue;
-        const r = lsGet(k);
-        if (r && (!best || (r.t || 0) > (best.t || 0))) best = r;
+        if (k && k.indexOf(CACHE_PREFIX) === 0 &&
+            k.length > key.length && k.slice(-key.length - 1) === '|' + key) {
+          const rec = lsGet(k);
+          if (rec && (!best || rec.t > best.t)) best = rec;
+        }
       }
       return best;
     } catch (e) { return null; }
@@ -59,51 +62,52 @@
   window.Cache = {
     store: {
       set: function (key, data) { lsSet(fullKey(key), { t: Date.now(), d: data }); },
-      /* свежий кэш или null, если записи нет или ей больше 5 минут */
       get: function (key) {
-        const r = findEntry(key);
+        const r = readAnyScope(key);
         if (!r) return null;
         if (Date.now() - r.t > CACHE_TTL) return null;
         return r.d;
       },
-      /* запись любого возраста — для схемы «показал из кэша, обновил в фоне» */
       peek: function (key) {
-        const r = findEntry(key);
+        const r = readAnyScope(key);
         return r ? r.d : null;
       },
-      remove: function (key) { try { localStorage.removeItem(fullKey(key)); } catch (e) {} }
+      remove: function (key) {
+        try {
+          for (let i = localStorage.length - 1; i >= 0; i--) {
+            const k = localStorage.key(i);
+            if (k && k.indexOf(CACHE_PREFIX) === 0 &&
+                k.length > key.length && k.slice(-key.length - 1) === '|' + key) {
+              localStorage.removeItem(k);
+            }
+          }
+        } catch (e) {}
+      }
     }
   };
 
-  /* ===== Совместимость со страницами =====
-     companies.js и event.js вызывают cacheGet/cacheSet/cacheDel/isFresh —
-     работаем поверх того же хранилища: cacheGet возвращает запись
-     любого возраста в виде { v: данные, t: время записи }. */
   window.cacheGet = function (key) {
-    const r = findEntry(key);
+    const r = readAnyScope(key);
     return r ? { v: r.d, t: r.t } : null;
   };
   window.cacheSet = function (key, data) { lsSet(fullKey(key), { t: Date.now(), d: data }); };
-  window.cacheDel = function (key) { try { localStorage.removeItem(fullKey(key)); } catch (e) {} };
+  window.cacheDel = function (key) { window.Cache.store.remove(key); };
   window.cacheRemove = window.cacheDel;
-  window.isFresh = function (entry) {
+  window.cacheIsFresh = function (entry) {
     return !!(entry && entry.t && (Date.now() - entry.t < CACHE_TTL));
   };
-  window.cacheIsFresh = window.isFresh;
-  /* полная очистка кэша текущего пользователя (не трогает прочие ключи) */
   window.cacheClear = function () {
     try {
-      const p = CACHE_PREFIX + cacheUserKey() + '|';
       const kill = [];
       for (let i = 0; i < localStorage.length; i++) {
         const k = localStorage.key(i);
-        if (k && k.indexOf(p) === 0) kill.push(k);
+        if (k && k.indexOf(CACHE_PREFIX) === 0) kill.push(k);
       }
       kill.forEach(function (k) { localStorage.removeItem(k); });
     } catch (e) {}
   };
 
-  /* ===== Заставка «стакан сока» ===== */
+  /* ===== Заставка «стакан сока» — на каждом запуске страницы ===== */
 
   const CSS = '' +
     '#dolzhok-splash{position:fixed;left:0;top:0;right:0;bottom:0;z-index:9999;' +
@@ -129,8 +133,7 @@
     '.dz-err button{font-size:15px;padding:8px 22px;border-radius:10px;border:none;' +
       'background:#4caf50;color:#fff;cursor:pointer}' +
     '.dz-shake{animation:dz-shake .5s linear infinite}' +
-    '@keyframes dz-shake{0%,100%{transform:translateX(0)}25%{transform:translateX(-1.5px)}75%{transform:translateX(1.5px)}}' +
-    '';
+    '@keyframes dz-shake{0%,100%{transform:translateX(0)}25%{transform:translateX(-1.5px)}75%{transform:translateX(1.5px)}}';
 
   const loader = {
     active: false,
@@ -139,6 +142,7 @@
     expected: 0,
     inflight: 0,
     flightStart: 0,
+    startedAt: 0,
     el: null,
     juice: null,
     cap: null,
@@ -146,11 +150,6 @@
     glass: null,
 
     init: function () {
-      let booted = false;
-      try { booted = localStorage.getItem('dolzhok:booted') !== null; } catch (e) {}
-
-      if (booted) return; /* тёплый старт — заставки нет */
-
       const style = document.createElement('style');
       style.textContent = CSS;
       document.head.appendChild(style);
@@ -185,6 +184,7 @@
       this.pct = document.getElementById('dz-pct');
       this.glass = document.getElementById('dz-glass');
       this.active = true;
+      this.startedAt = Date.now();
 
       const self = this;
       document.getElementById('dz-retry').addEventListener('click', function () {
@@ -192,20 +192,22 @@
       });
 
       setInterval(function () { self.tick(); }, 300);
+
+      /* страховка: если страница так и не отрисовалась (ошибка скрипта),
+         через 12 секунд всё равно убираем заставку */
+      setTimeout(function () { if (self.active) self.finishMain(); }, 12000);
     },
 
-    /* сок убывает: уровень = 100 - прогресс */
     setLevel: function (pct) {
-      if (!this.active || this.failed) return;
+      if (!this.active || this.failed || !this.juice) return;
       const lvl = Math.max(0, 100 - pct);
       this.juice.style.height = lvl + '%';
-      this.pct.textContent = pct + '%';
+      if (this.pct) this.pct.textContent = pct + '%';
     },
 
     recompute: function () {
       const exp = Math.max(this.expected, 1);
-      const pct = Math.min(92, Math.round(this.done / exp * 92));
-      this.setLevel(pct);
+      this.setLevel(Math.min(92, Math.round(this.done / exp * 92)));
     },
 
     beginCall: function (action) {
@@ -241,31 +243,32 @@
       return 'Загружаю…';
     },
 
-    /* экран готов — сок допит, заставка растворяется */
     finishMain: function () {
       if (!this.active || this.failed) return;
       this.setLevel(100);
-      try { localStorage.setItem('dolzhok:booted', String(Date.now())); } catch (e) {}
+      const elapsed = Date.now() - this.startedAt;
+      /* на тёплом кэше заставка всё же мелькает хотя бы полсекунды — не мигаем */
+      const delay = Math.max(500, 900 - elapsed);
       const ov = this.el, self = this;
       this.active = false;
       setTimeout(function () {
         ov.classList.add('dz-fade');
         setTimeout(function () { if (ov.parentNode) ov.parentNode.removeChild(ov); }, 500);
         self.el = null;
-      }, 650);
+      }, delay);
     },
 
     fail: function (msg) {
       if (!this.active || this.failed) return;
       this.failed = true;
-      document.getElementById('dz-err-txt').textContent =
-        'Не удалось загрузить данные' + (msg ? ': ' + msg : '');
-      document.getElementById('dz-err').style.display = 'block';
-      this.glass.classList.remove('dz-shake');
+      const t = document.getElementById('dz-err-txt');
+      if (t) t.textContent = 'Не удалось загрузить данные' + (msg ? ': ' + msg : '');
+      const e = document.getElementById('dz-err');
+      if (e) e.style.display = 'block';
+      if (this.glass) this.glass.classList.remove('dz-shake');
     },
 
     tick: function () {
-      /* вздрагивание при долгом запросе */
       if (this.active && !this.failed && this.glass) {
         const stuck = this.inflight > 0 && this.flightStart > 0 &&
           (Date.now() - this.flightStart > 4000);
@@ -287,20 +290,28 @@
     if (mainEl.style.display !== 'none') loader.finishMain();
   }
 
-  console.log('dolzhok: cache.js v6 — активен');
-
   /* ===== Обёртка над api: READ-ответы — в кэш ===== */
 
   const origApi = window.api;
   const WRITE_RE = /(create|add|del|save|update|set|remove|edit|send|reg|join|upload)/i;
-  let n = 0;
 
   window.api = function (action, params, opts) {
     const isUpload = !!(opts && opts.dataUrl);
     const isRead = !isUpload && !WRITE_RE.test(String(action || ''));
-    const tag = ++n;
     loader.beginCall(action);
-    return origApi.call(window, action, params, opts).then(
+    let p;
+    try {
+      p = origApi.call(window, action, params, opts);
+    } catch (e) {
+      loader.endCall(false);
+      throw e;
+    }
+    if (!p || typeof p.then !== 'function') {
+      /* старый колбэк-стиль — не ломаем, только считаем */
+      loader.endCall(true);
+      return p;
+    }
+    return p.then(
       function (d) {
         if (isRead && d && typeof d === 'object') {
           Cache.store.set('last:' + action, d);
@@ -317,5 +328,80 @@
       }
     );
   };
+
+  /* ===== Прогрев: все компании + 2 последние встречи каждой ===== */
+
+  function parseWhen(v) {
+    if (!v) return 0;
+    if (typeof v === 'number') return v;
+    const s = String(v);
+    let m = s.match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})/);
+    if (m) return new Date(+m[3], +m[2] - 1, +m[1]).getTime();
+    const t = Date.parse(s);
+    return isNaN(t) ? 0 : t;
+  }
+
+  function isFreshKey(key) {
+    const r = readAnyScope(key);
+    return !!(r && Date.now() - r.t < CACHE_TTL);
+  }
+
+  const wait = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+
+  async function warmup() {
+    if (typeof window.api !== 'function') return;
+    try { if (sessionStorage.getItem('dolzhok:warm')) return; } catch (e) {}
+
+    let companies = null;
+    if (isFreshKey('companies')) {
+      companies = Cache.store.peek('companies') || [];
+    } else {
+      try {
+        const d = await api('getCompanies');
+        companies = (d && d.companies) || [];
+        Cache.store.set('companies', companies);
+      } catch (e) { return; } /* сети нет — прогрев просто не состоится */
+    }
+
+    let eventsDone = 0;
+    for (let i = 0; i < companies.length; i++) {
+      const c = companies[i];
+      if (!c || !c.id) continue;
+      let d = null;
+      if (!isFreshKey('company:' + c.id)) {
+        try {
+          d = await api('getCompany', { companyId: c.id });
+          Cache.store.set('company:' + c.id, d);
+        } catch (e) { continue; }
+      } else {
+        d = Cache.store.peek('company:' + c.id);
+      }
+      const evs = (d && (d.events || d.eventList)) || [];
+      const two = evs.slice()
+        .sort(function (a, b) { return parseWhen(b.created) - parseWhen(a.created); })
+        .slice(0, 2);
+      for (let j = 0; j < two.length; j++) {
+        if (!two[j] || !two[j].id) continue;
+        if (!isFreshKey('event:' + two[j].id)) {
+          try {
+            const ed = await api('getEvent', { eventId: two[j].id, companyId: c.id });
+            Cache.store.set('event:' + two[j].id, ed);
+            eventsDone++;
+          } catch (e) { /* встреча пропустится — не критично */ }
+          await wait(150); /* не душим Google Tables очередью запросов */
+        }
+      }
+    }
+
+    try { sessionStorage.setItem('dolzhok:warm', '1'); } catch (e) {}
+    console.log('dolzhok: прогрев завершён — компаний ' + companies.length +
+      ', встреч догрето ' + eventsDone);
+  }
+
+  /* запускаем прогрев после того, как страница начала работать,
+     чтобы не конкурировать с её первым запросом */
+  setTimeout(warmup, 2500);
+
+  console.log('dolzhok: cache.js v7 — активен');
 
 })();
