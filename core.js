@@ -1,6 +1,6 @@
 'use strict';
 
-/* ===== Посиделки — интеграция с таблицей (Google Apps Script), v8 ===== */
+/* ===== Посиделки — интеграция с таблицей (Google Apps Script), v9 ===== */
 const API_URL = 'https://script.google.com/macros/s/AKfycbwsC0TaRZRvp1OyE7J7hhcA0uTmxFXFn6q8E_Mb_Y2MK13bInNnvMPiTyGCk_jTRQepqw/exec';
 const KEY = 'posidelki-2026-secret';
 
@@ -23,7 +23,7 @@ function authParams() {
 /* обычные команды — JSONP (GET), он здесь работает стабильно */
 function api(action, params, opts) {
   params = params || {};
-  if (opts && opts.dataUrl) return postUpload(Object.assign({}, params, { action: action }, authParams()));
+  if (opts && opts.dataUrl) return postUpload(Object.assign({}, params, { action: action }));
   return new Promise(function (resolve, reject) {
     const cb = 'dolzhokCb' + (++cbSeq);
     const s = document.createElement('script');
@@ -57,6 +57,10 @@ function api(action, params, opts) {
    при отказе (CSP или старый браузер) — скрытая форма в iframe. */
 function postUpload(params) {
   return new Promise(function (resolve) {
+    /* v9: авторизация уходит и в тело, и в адрес запроса — сервер читает
+       параметры из одного места (e.parameter), так что найдёт их в любом случае */
+    const auth = authParams();
+    Object.keys(auth).forEach(function (k) { params[k] = auth[k]; });
     let done = false;
     function finish(d) {
       if (done) return;
@@ -77,6 +81,7 @@ function postUpload(params) {
     /* запасной путь: скрытая форма */
     function formSend() {
       try {
+        console.log('dolzhok: POST через запасную форму');
         const fid = 'dolzhokF' + (++cbSeq);
         const fr = document.createElement('iframe');
         fr.name = fid; fr.style.display = 'none'; fr.setAttribute('aria-hidden', 'true');
@@ -98,9 +103,12 @@ function postUpload(params) {
        application/x-www-form-urlencoded — сервер получит всё в e.parameter */
     let fell = false;
     try {
-      const pq = [];
-      Object.keys(params).forEach(function (k) { pq.push(encodeURIComponent(k) + '=' + encodeURIComponent(params[k])); });
-      fetch(API_URL + '?' + pq.join('&'), { method: 'POST', mode: 'no-cors', body: new URLSearchParams(params) })
+      const urlQ = ['action=' + encodeURIComponent(params.action || '')]
+        .concat(Object.keys(auth).map(function (k) {
+          return encodeURIComponent(k) + '=' + encodeURIComponent(auth[k]);
+        })).join('&');
+      console.log('dolzhok: POST отправлен (fetch)');
+      fetch(API_URL + '?' + urlQ, { method: 'POST', mode: 'no-cors', body: new URLSearchParams(params) })
         .then(function () { finish(); })
         .catch(function () { if (!fell) { fell = true; formSend(); } });
     } catch (e) { formSend(); }
