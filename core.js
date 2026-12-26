@@ -1,6 +1,6 @@
 'use strict';
 
-/* ===== Посиделки — интеграция с таблицей (Google Apps Script), v6 ===== */
+/* ===== Посиделки — интеграция с таблицей (Google Apps Script), v8 ===== */
 const API_URL = 'https://script.google.com/macros/s/AKfycbwsC0TaRZRvp1OyE7J7hhcA0uTmxFXFn6q8E_Mb_Y2MK13bInNnvMPiTyGCk_jTRQepqw/exec';
 const KEY = 'posidelki-2026-secret';
 
@@ -23,7 +23,7 @@ function authParams() {
 /* обычные команды — JSONP (GET), он здесь работает стабильно */
 function api(action, params, opts) {
   params = params || {};
-  if (opts && opts.dataUrl) return postUpload(Object.assign({}, params, { action: action }));
+  if (opts && opts.dataUrl) return postUpload(Object.assign({}, params, { action: action }, authParams()));
   return new Promise(function (resolve, reject) {
     const cb = 'dolzhokCb' + (++cbSeq);
     const s = document.createElement('script');
@@ -98,7 +98,9 @@ function postUpload(params) {
        application/x-www-form-urlencoded — сервер получит всё в e.parameter */
     let fell = false;
     try {
-      fetch(API_URL, { method: 'POST', mode: 'no-cors', body: new URLSearchParams(params) })
+      const pq = [];
+      Object.keys(params).forEach(function (k) { pq.push(encodeURIComponent(k) + '=' + encodeURIComponent(params[k])); });
+      fetch(API_URL + '?' + pq.join('&'), { method: 'POST', mode: 'no-cors', body: new URLSearchParams(params) })
         .then(function () { finish(); })
         .catch(function () { if (!fell) { fell = true; formSend(); } });
     } catch (e) { formSend(); }
