@@ -1,5 +1,5 @@
 'use strict';
-/* Справка «Должок!»: кнопка «?» в шапке, окно с дисклеймером и инструкцией (v1) */
+/* Справка «Должок!»: кнопка «?» в шапке, окно с дисклеймером и инструкцией (v2) */
 (function () {
   function esc(s) {
     return String(s === undefined || s === null ? '' : s)
@@ -7,6 +7,9 @@
         return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c];
       });
   }
+
+  var AUTHOR_URL = 'https://vk.ru/dimonos';
+  var AUTHOR_ID = 'dimonos';
 
   var CSS = [
     '.help-btn{background:none;color:#2c3a2f;font-size:20px;font-weight:700;line-height:1;',
@@ -32,7 +35,15 @@
     '.help-back:hover{background:#edf4e8;}',
     '.help-instr h4{margin:14px 0 6px;font-size:15px;color:#2c3a2f;}',
     '.help-instr p{margin:0 0 8px;font-size:14px;line-height:1.5;color:#3c4a3f;}',
-    '.help-instr ul{margin:0 0 8px;padding-left:20px;font-size:14px;line-height:1.5;color:#3c4a3f;}'
+    '.help-instr ul{margin:0 0 8px;padding-left:20px;font-size:14px;line-height:1.5;color:#3c4a3f;}',
+    '.help-author-line{display:flex;align-items:center;gap:8px;flex-wrap:wrap;}',
+    '.help-author-avatar{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;',
+      'width:40px;height:40px;border-radius:50%;overflow:hidden;text-decoration:none;',
+      'font-size:15px;font-weight:700;color:#fff;box-shadow:0 1px 3px rgba(30,42,33,.25);}',
+    '.help-author-avatar img{width:100%;height:100%;object-fit:cover;display:block;}',
+    '.help-author-avatar:hover{opacity:.88;}',
+    '.help-author-nick{color:#3f7a4f;font-weight:600;text-decoration:none;}',
+    '.help-author-nick:hover{text-decoration:underline;}'
   ];
 
   function injectStyles() {
@@ -41,6 +52,54 @@
     st.id = 'dolzhok-help-style';
     st.textContent = CSS.join('\n');
     document.head.appendChild(st);
+  }
+
+  /* Цвет-заглушка аватарки автора: генерируется из имени, как у участников */
+  function authorFallbackColor() {
+    var h = 0, s = 'Димон';
+    for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+    return 'hsl(' + (h % 360) + ',55%,45%)';
+  }
+
+  /* Пробуем взять аватар автора через VK API — тем же способом, каким шапка
+     берёт аватар пользователя. Порядок попыток:
+     1) vk-bridge (VKWebAppCallAPIMethod), 2) глобальная обёртка window.api. */
+  function tryFetchAuthorPhoto(done) {
+    var params = { user_ids: AUTHOR_ID, fields: 'photo_200', v: '5.131' };
+    function finish(r) {
+      try {
+        var u = r && r.response && r.response[0];
+        done(u && u.photo_200 ? u.photo_200 : null);
+      } catch (e) { done(null); }
+    }
+    try {
+      var b = window.vkBridge || (window.vk && window.vk.Bridge);
+      if (b && typeof b.send === 'function') {
+        b.send('VKWebAppCallAPIMethod',
+          { method: 'users.get', params: params, request_id: 'dolzhok-help-author' })
+          .then(finish)
+          .catch(function () { done(null); });
+        return;
+      }
+    } catch (e1) {}
+    try {
+      if (typeof window.api === 'function') {
+        window.api('users.get', params, finish);
+        return;
+      }
+    } catch (e2) {}
+    done(null);
+  }
+
+  function loadAuthorAvatar() {
+    var el = document.getElementById('help-author-avatar');
+    if (!el || el.dataset.photo === '1') return;
+    tryFetchAuthorPhoto(function (url) {
+      if (url && el && el.isConnected) {
+        el.innerHTML = '<img alt="Аватар автора" src="' + esc(url) + '">';
+        el.dataset.photo = '1';
+      }
+    });
   }
 
   var overlay = null;
@@ -55,17 +114,27 @@
         '<button class="help-close" type="button" title="Закрыть">\u00d7</button>' +
         '<div class="help-disclaimer" id="help-view-main">' +
           '<h3>О приложении «Должок! \u261d\ufe0f»</h3>' +
-          '<p>Приложение «Должок! \u261d\ufe0f» — вспомогательный инструмент для учёта общих расходов ' +
-          'и взаимных долгов дружеской компании.</p>' +
-          '<p>Автор приложения не несёт ответственности:</p>' +
+          '<p>«Должок! \u261d\ufe0f» — вспомогательный инструмент для учёта общих расходов ' +
+          'и взаимных долгов дружеской компании. Приложение создано в свободное время ' +
+          'и предоставляется «как есть».</p>' +
+          '<p>Автор не несёт ответственности и не гарантирует:</p>' +
           '<ul>' +
-            '<li>за достоверность и полноту данных, введённых и размещённых пользователями;</li>' +
-            '<li>за корректность итоговых расчётов в реальных жизненных ситуациях — приложение только ' +
-            'помогает посчитать, окончательные договорённости остаются за людьми;</li>' +
-            '<li>за фактические денежные переводы и споры между участниками.</li>' +
+            '<li><b>сохранность данных</b> — записи хранятся в общедоступных ресурсах и сервисах, ' +
+            'удалить их можно так же легко, как внести; периодически копируйте важное сами;</li>' +
+            '<li><b>достоверность и полноту данных</b>, введённых и размещённых пользователями;</li>' +
+            '<li><b>бесперебойную работу</b> — приложение зависит от общедоступных ресурсов и сервисов, ' +
+            'возможны перерывы, ошибки и изменения в их работе;</li>' +
+            '<li><b>результат расчётов</b> — приложение лишь помогает посчитать; окончательные ' +
+            'договорённости остаются за людьми, за споры и фактические денежные переводы между ' +
+            'участниками автор ответственности не несёт.</li>' +
           '</ul>' +
-          '<p>Данные вводятся самими участниками. При добавлении человека из ВК уведомление ему не ' +
-          'приходит. Используя приложение, вы соглашаетесь с этими условиями.</p>' +
+          '<p>Данные вводятся самими участниками. При добавлении человека из ВК уведомление ему ' +
+          'не приходит.</p>' +
+          '<p class="help-author-line">Нашли ошибку или хотите предложить что-то — напишите автору: ' +
+          '<a class="help-author-avatar" id="help-author-avatar" href="' + AUTHOR_URL + '" ' +
+          'target="_blank" rel="noopener" title="Написать автору" ' +
+          'style="background:' + authorFallbackColor() + '">Д</a> ' +
+          '<a class="help-author-nick" href="' + AUTHOR_URL + '" target="_blank" rel="noopener">vk.ru/dimonos</a></p>' +
           '<button class="help-open-instr" id="help-open-instr" type="button">Инструкция по использованию</button>' +
         '</div>' +
         '<div class="help-instr" id="help-view-instr" hidden>' +
@@ -109,6 +178,7 @@
     renderInstr();
     show('main');
     overlay.hidden = false;
+    loadAuthorAvatar();
   }
   function close() { if (overlay) overlay.hidden = true; }
 
