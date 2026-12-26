@@ -7,14 +7,40 @@
     const m = avStore[type] || {};
     return m[String(id)] || '';
   }
+
+  /* --- цвет и инициалы аватарки без фото --- */
+  const AV_HUES = [4, 16, 26, 36, 60, 90, 130, 160, 180, 200, 220, 260, 280, 300, 330];
+  function colorFor(name) {
+    const s = String(name || '');
+    let h = 0;
+    for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+    const hue = AV_HUES[h % AV_HUES.length];
+    return 'hsl(' + hue + ',55%,45%)';
+  }
+  function initialsFor(name) {
+    const s = String(name || '').trim().replace(/\s+/g, ' ');
+    if (!s) return '?';
+    const parts = s.split(' ');
+    if (parts.length >= 2) {
+      return (parts[0].charAt(0) + parts[1].charAt(0)).toUpperCase();
+    }
+    const w = parts[0];
+    if (w.length < 2) return w.toUpperCase();
+    return w.charAt(0).toUpperCase() + w.charAt(1).toLowerCase();
+  }
+  /* локальные ссылки: чужие переопределения global initialsFor нас не сломают */
+  const _initials = initialsFor;
+  const _color = colorFor;
+
   function avatarHtml(url, name, size) {
     const cls = 'avatar av-' + (size || 'md');
-    const letter = esc(initialsFor(name));
+    const letter = esc(_initials(name));
+    const bg = _color(name);
     if (url) {
-      return '<span class="' + cls + '" data-letter="' + letter + '">' +
+      return '<span class="' + cls + '" data-letter="' + letter + '" style="background:' + bg + '">' +
         '<img src="' + esc(url) + '" alt="" onerror="window.__avImgFail && window.__avImgFail(this)"></span>';
     }
-    return '<span class="' + cls + '"><span class="av-letter" style="color:#fff">' + letter + '</span></span>';
+    return '<span class="' + cls + '" style="background:' + bg + '"><span class="av-letter" style="color:#fff">' + letter + '</span></span>';
   }
   window.__avImgFail = function (img) {
     const box = img && img.parentNode;
@@ -114,3 +140,5 @@ window.loadAvatars = loadAvatars;
 window.avFor = avFor;
 window.avatarHtml = avatarHtml;
 window.uploadAvatar = uploadAvatar;
+window.initialsFor = initialsFor;
+window.colorFor = colorFor;
