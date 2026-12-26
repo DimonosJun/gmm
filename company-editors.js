@@ -102,13 +102,16 @@ function renderCompany() {
     ? c.participants.map(p => {
         const fam = c.families.find(f => f.members.indexOf(p.id) !== -1);
         const w = Number(p.weight) || 1;
-        let html = '<div class="row">' +
-          '<span class="row-title av-wrap">' +
+        const famName = fam ? fam.name : '';
+        let html = '<div class="row p-row">' +
+          '<span class="row-title av-wrap p-info" title="' + esc(p.name) + (famName ? ' — ' + esc(famName) : '') + '">' +
             avatarHtml(avFor('participant', p.id) || pPhoto(p.id), p.name, 'md') +
-            '<span>' + esc(p.name) +
-              (!p.vkId ? ' <span class="chip-sm guest-chip">гость</span>' : '') +
-              (w !== 1 ? ' <span class="muted">вес ' + w + '</span>' : '') +
-              (fam ? ' <span class="chip-sm">' + esc(fam.name) + '</span>' : '') +
+            '<span class="p-cols">' +
+              '<span class="p-name">' + esc(p.name) +
+                (!p.vkId ? ' <span class="chip-sm guest-chip">гость</span>' : '') +
+                (w !== 1 ? ' <span class="muted">вес ' + w + '</span>' : '') +
+              '</span>' +
+              '<span class="p-fam">' + esc(famName) + '</span>' +
             '</span>' +
           '</span>' +
           '<button class="icon-btn" data-act="p-edit" data-id="' + esc(p.id) + '" title="Редактировать">\u270e</button>' +

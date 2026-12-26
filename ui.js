@@ -1,6 +1,6 @@
 'use strict';
 
-/* ===== Должок! — общий интерфейс: шапка, сообщения, кэш, стили (v5) ===== */
+/* ===== Должок! — общий интерфейс: шапка, сообщения, кэш, стили (v6) ===== */
 /* ---------- 6. Мелкая обвязка, которой пользуются все экраны ---------- */
 window.$ = window.$ || function (id) { return document.getElementById(id); };
 function esc(s) {
@@ -137,7 +137,15 @@ function injectStyles() {
     '.ev-menu-item.danger{color:#a04b3c;}',
     '.ev-menu-item.danger:hover{background:#f9ece9;}',
     '.ev-menu-item.snow-green{color:#3f7a4f;font-weight:600;}',
-    '.ev-menu[hidden]{display:none !important;}'
+    '.ev-menu[hidden]{display:none !important;}',
+    /* двухстрочная строка участника: имя сверху, семья снизу */
+    '.row-title{min-width:0;}',
+    '.p-row{align-items:center;}',
+    '.p-row .icon-btn{flex:0 0 auto;}',
+    '.p-info{display:flex;align-items:center;gap:8px;min-width:0;flex:1;}',
+    '.p-cols{display:flex;flex-direction:column;min-width:0;flex:1;line-height:1.25;gap:1px;}',
+    '.p-name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
+    '.p-fam{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px;color:#7a8a7c;min-height:1.1em;}'
   ].join('\n');
   document.head.appendChild(st);
 }
