@@ -4,14 +4,23 @@
 const companyId = new URLSearchParams(location.search).get('id');
 const state = { company: null, editP: null, editF: null, editName: false, payerPick: null };
 
+// безопасный доступ к кэшу: если cache.js не подключён к company.html, страница работает как раньше
+const CS = (window.Cache && window.Cache.store) || null;
+function cachePeek(k) { try { return CS ? CS.peek(k) : null; } catch (e) { return null; } }
+function cacheFresh(k) { try { return !!(CS && CS.fresh(k)); } catch (e) { return false; } }
+function cacheSave(k, v) { try { if (CS) CS.set(k, v); } catch (e) {} }
+function cacheDrop(k) { try { if (CS) CS.remove(k); } catch (e) {} }
+
 let ready = false;
-// снять загрузочный экран, если он есть в разметке (как boot/main на встрече)
+// снять загрузочный экран: пробуем все привычные имена заглушки
 function unblock() {
   if (ready) return;
   ready = true;
-  const b = $('boot');
+  ['boot', 'loader', 'loading', 'splash', 'preloader'].forEach(function (n) {
+    const el = $(n);
+    if (el) el.style.display = 'none';
+  });
   const m = $('main');
-  if (b) b.style.display = 'none';
   if (m) m.style.display = 'block';
 }
 
@@ -30,7 +39,7 @@ function pPhoto(id) {
 function applyCompany(d) {
   if (d && d.participants) {
     state.company = d;
-    Cache.store.set('company:' + companyId, d);
+    cacheSave('company:' + companyId, d);
     renderCompany();
   }
 }
@@ -50,6 +59,7 @@ function evTime(e) {
 // в фоне тянем две последние встречи в кэш,
 // чтобы открытие встречи было мгновенным даже с первого раза
 function warmEvents() {
+  if (!CS) return;
   const c = state.company;
   if (!c) return;
   const evs = (c.events || c.eventList || []).filter(function (e) { return e && e.id; });
@@ -58,10 +68,10 @@ function warmEvents() {
   console.log('dolzhok: прогрев встреч', latest.map(function (e) { return e.id; }).join(', '));
   latest.forEach(function (e) {
     const key = 'event:' + e.id;
-    if (Cache.store.fresh(key)) return; // уже свежая — таблицу не дёргаем
+    if (cacheFresh(key)) return; // уже свежая — таблицу не дёргаем
     api('getEvent', { eventId: e.id, companyId: companyId })
       .then(function (d) {
-        if (d && d.company && d.attendees) Cache.store.set(key, d);
+        if (d && d.company && d.attendees) cacheSave(key, d);
       })
       .catch(function () { /* прогрев не обязателен, молча пропускаем */ });
   });
@@ -69,27 +79,32 @@ function warmEvents() {
 
 async function reload(force) {
   const key = 'company:' + companyId;
-  const entry = Cache.store.peek(key);
-  const has = entry && entry.v && entry.v.participants;
+  const entry = cachePeek(key);
+  const has = !!(entry && entry.v && entry.v.participants);
+  console.log('dolzhok: компания — ' + (has ? 'открываю из кэша' : 'кэша нет, грузим из таблицы'));
   if (has) {
-    state.company = entry.v;
-    renderCompany();
-    if (!force) unblock(); // данные уже на экране, сеть не ждём
+    try {
+      state.company = entry.v;
+      renderCompany();
+    } catch (e) {
+      console.error('dolzhok: рендер из кэша упал', e);
+    }
+    unblock(); // данные уже на экране, сеть не ждём
   }
-  if (has && !force && Cache.store.fresh(key)) { warmEvents(); return; }
+  if (has && !force && cacheFresh(key)) { warmEvents(); return; }
   if (!has) setLoading(true);
   try {
     const d = await api('getCompany', { companyId: companyId });
     state.company = d;
-    Cache.store.set(key, d);
+    cacheSave(key, d);
     setMsg('');
   } catch (e) {
     if (has) setMsg('Нет связи — показаны сохранённые данные');
     else setMsg('Ошибка: ' + e.message, true);
   } finally {
     setLoading(false);
-    renderCompany();
-    if (!has) unblock();
+    try { renderCompany(); } catch (e) { console.error('dolzhok: рендер упал', e); }
+    unblock();
     warmEvents();
   }
 }
@@ -293,8 +308,8 @@ $('delete-company').addEventListener('click', async function () {
   setLoading(true);
   try {
     await api('deleteCompany', { companyId: companyId });
-    Cache.store.remove('company:' + companyId);
-    Cache.store.remove('companies');
+    cacheDrop('company:' + companyId);
+    cacheDrop('companies');
     location.href = './index.html';
   } catch (e) {
     setMsg('Ошибка: ' + e.message, true);
@@ -327,7 +342,7 @@ $('create-event').addEventListener('click', async function () {
   try {
     const d = await api('createEvent', { companyId: companyId, name: name });
     if (d && d.id) {
-      Cache.store.remove('company:' + companyId);
+      cacheDrop('company:' + companyId);
       location.href = './event.html?companyId=' + encodeURIComponent(companyId) + '&id=' + encodeURIComponent(d.id);
       return;
     }
@@ -340,6 +355,7 @@ $('create-event').addEventListener('click', async function () {
 (async function () {
   await initPage();
   if (!companyId) { setMsg('Не указан id компании', true); return; }
+  console.log('dolzhok: company — cache.js ' + (CS ? 'подключён' : 'НЕ найден: проверьте, что cache.js подключён в company.html'));
   // внутри ВК: кнопка «Добавить из ВК» над строкой гостя
   if (window.VK_USER_ID && $('new-participant')) {
     const btnG = $('add-participant');
