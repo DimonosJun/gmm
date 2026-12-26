@@ -1,6 +1,6 @@
 'use strict';
 
-/* ===== Должок! — общий интерфейс: шапка, сообщения, кэш, стили ===== */
+/* ===== Должок! — общий интерфейс: шапка, сообщения, кэш, стили (v5) ===== */
 /* ---------- 6. Мелкая обвязка, которой пользуются все экраны ---------- */
 window.$ = window.$ || function (id) { return document.getElementById(id); };
 function esc(s) {
@@ -136,10 +136,18 @@ function injectStyles() {
     '.ev-menu-item:hover{background:#edf4e8;}',
     '.ev-menu-item.danger{color:#a04b3c;}',
     '.ev-menu-item.danger:hover{background:#f9ece9;}',
-    '.ev-menu-item.snow-green{color:#3f7a4f;font-weight:600;}'
+    '.ev-menu-item.snow-green{color:#3f7a4f;font-weight:600;}',
+    '.ev-menu[hidden]{display:none !important;}'
   ].join('\n');
   document.head.appendChild(st);
 }
+
+/* Свежесть кэша: перезагрузка страницы не ходит в сеть,
+   если данные в кэше моложе минуты. Используется в event.js (reload). */
+function isFresh(entry) {
+  return !!(entry && entry.t && (Date.now() - entry.t) >= 0 && (Date.now() - entry.t) < 60000);
+}
+window.isFresh = isFresh;
 
 /* ---------- 8. Старт страницы ---------- */
 async function initPage() {

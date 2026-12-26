@@ -1,15 +1,18 @@
 'use strict';
 
-/* ===== Должок! — фиксация встречи (снежинка) и меню действий шапки ===== */
+/* ===== Должок! — фиксация встречи (снежинка) и меню действий шапки (v4) ===== */
 function updateFreezeUI() {
   const frozen = state.ev && state.ev.frozen;
   document.body.classList.toggle('frozen', !!frozen);
   const btn = $('freeze-btn');
   if (btn) {
-    btn.textContent = frozen ? '❄ Отжать' : '❄ Зафиксировать';
+    btn.textContent = '❄ Зафиксировать';
     btn.className = 'ev-menu-item' + (frozen ? ' snow-green' : '');
-    btn.title = frozen ? 'Отжать — снова можно редактировать' : 'Заморозить — состав и покупки фиксируются';
+    btn.title = frozen ? 'Зафиксировано — нажмите, чтобы снова редактировать' : 'Заморозить — состав и покупки фиксируются';
   }
+  // при каждой перерисовке меню закрывается — открытым оно бывает только по клику
+  const menu = $('ev-menu');
+  if (menu) menu.hidden = true;
   const ren = $('rename-event');
   if (ren) ren.style.display = frozen ? 'none' : '';
   const puAdd = $('pu-add');
