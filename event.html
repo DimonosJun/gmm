@@ -16,10 +16,14 @@
         <h2 id="ename">Мероприятие</h2>
         <span id="loading" style="display:none"><span class="spinner"></span></span>
         <span class="hactions">
-          <button class="icon-btn" id="rename-event" title="Переименовать мероприятие">✎</button>
-          <button class="icon-btn" id="delete-event" title="Удалить мероприятие">🗑</button>
-		  <button id="freeze-btn" class="ghost">❄ Зафиксировать</button>
-              <div id="frozen-note" class="muted" style="display:none">Зафиксировано — только просмотр. Нажмите «Отжать», чтобы снова редактировать.</div>
+          <span class="ev-menu-wrap">
+            <button class="icon-btn" id="ev-menu-btn" title="Действия">⚙</button>
+            <span id="ev-menu" class="ev-menu" hidden>
+              <button id="rename-event" class="ev-menu-item">✎ Переименовать</button>
+              <button id="freeze-btn" class="ev-menu-item">❄ Зафиксировать</button>
+              <button id="delete-event" class="ev-menu-item danger">🗑 Удалить мероприятие</button>
+            </span>
+          </span>
         </span>
       </div>
       <div id="name-editor"></div>
@@ -55,11 +59,11 @@
   <script src="core.js?v=9"></script>
   <script src="vk-auth.js?v=2"></script>
   <script src="photos.js?v=2"></script>
-  <script src="ui.js?v=3"></script>
+  <script src="ui.js?v=4"></script>
   <script src="avatars.js?v=7"></script>
   <script src="event-editors.js?v=3"></script>
   <script src="event-calc.js?v=3"></script>
-  <script src="event-freeze.js?v=2"></script>
+  <script src="event-freeze.js?v=3"></script>
   <script src="event.js?v=29"></script>
 </body>
 </html>
