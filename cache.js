@@ -1,12 +1,14 @@
 'use strict';
 
-/* ===== Посиделки — кэш и заставка загрузки, v1 =====
+/* ===== Должок! — кэш и заставка загрузки, v2 =====
    1) Хранилище: READ-ответы api складываются в localStorage,
       чтобы следующим шагом показывать экраны мгновенно из кэша.
    2) Заставка «стакан сока» — только на холодном старте: сок убывает
       по реальным ответам сервера, отрисовка догоняет плавно; при
       подвисании сети стакан вздрагивает; при ошибке — сообщение и
       кнопка «Повторить». На тёплом старте — маленький индикатор в углу.
+   3) v2: страницы вызывают cacheGet/cacheSet/cacheDel/isFresh —
+      добавлены совместимые обёртки над тем же хранилищем.
 */
 
 (function () {
@@ -53,6 +55,33 @@
       },
       remove: function (key) { try { localStorage.removeItem(fullKey(key)); } catch (e) {} }
     }
+  };
+
+  /* ===== Совместимость со страницами =====
+     companies.js и event.js вызывают cacheGet/cacheSet/cacheDel/isFresh —
+     работаем поверх того же хранилища: cacheGet возвращает запись
+     любого возраста в виде { v: данные, t: время записи }. */
+  window.cacheGet = function (key) {
+    const r = lsGet(fullKey(key));
+    return r ? { v: r.d, t: r.t } : null;
+  };
+  window.cacheSet = function (key, data) { lsSet(fullKey(key), { t: Date.now(), d: data }); };
+  window.cacheDel = function (key) { try { localStorage.removeItem(fullKey(key)); } catch (e) {} };
+  window.cacheRemove = window.cacheDel;
+  window.isFresh = function (entry) {
+    return !!(entry && entry.t && (Date.now() - entry.t < CACHE_TTL));
+  };
+  /* полная очистка кэша текущего пользователя (не трогает прочие ключи) */
+  window.cacheClear = function () {
+    try {
+      const p = CACHE_PREFIX + cacheUserKey() + '|';
+      const kill = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && k.indexOf(p) === 0) kill.push(k);
+      }
+      kill.forEach(function (k) { localStorage.removeItem(k); });
+    } catch (e) {}
   };
 
   /* ===== Заставка «стакан сока» ===== */
