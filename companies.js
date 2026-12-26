@@ -1,7 +1,5 @@
-/* companies.js v23: перед созданием компании дожидаемся профиля ВК,
-   если имя ещё не пришло из кэша или моста;
-   v23: список компаний из кэша показываем и разблокируем страницу сразу,
-   сеть лишь тихо обновляет данные в фоне */
+/* companies.js v22: перед созданием компании дожидаемся профиля ВК,
+   если имя ещё не пришло из кэша или моста */
 let ready = false;
 const state = { companies: [] };
 
@@ -100,16 +98,14 @@ async function createCompany() {
   }
 }
 
-// кэш рисуем мгновенно и сразу показываем страницу,
-// а после — всегда перепроверяем по сети (stale-while-revalidate)
+// кэш рисуем мгновенно, а после — всегда перепроверяем по сети (stale-while-revalidate)
 async function loadCompanies() {
   const entry = cacheGet('companies');
   if (entry) {
     state.companies = entry.v || [];
     renderCompanies();
-    unblock(); /* кэш уже на экране — не держим загрузку до ответа сети */
   }
-  setLoading(true);
+  if (!entry) setLoading(true);
   try {
     const d = await api('getCompanies');
     state.companies = d.companies || [];
@@ -119,7 +115,7 @@ async function loadCompanies() {
     if (entry) setMsg('Нет связи — показаны сохранённые данные');
     else setMsg('Ошибка: ' + e.message, true);
   } finally {
-    setLoading(false);
+    if (!entry) setLoading(false);
     unblock();
     renderCompanies();
   }

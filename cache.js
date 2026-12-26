@@ -1,14 +1,17 @@
 'use strict';
 
-/* ===== Должок! — кэш и заставка загрузки, v2 =====
+/* ===== Должок! — кэш и заставка загрузки, v3 =====
    1) Хранилище: READ-ответы api складываются в localStorage,
-      чтобы следующим шагом показывать экраны мгновенно из кэша.
-   2) Заставка «стакан сока» — только на холодном старте: сок убывает
-      по реальным ответам сервера, отрисовка догоняет плавно; при
-      подвисании сети стакан вздрагивает; при ошибке — сообщение и
-      кнопка «Повторить». На тёплом старте — маленький индикатор в углу.
-   3) v2: страницы вызывают cacheGet/cacheSet/cacheDel/isFresh —
-      добавлены совместимые обёртки над тем же хранилищем.
+      страницы читают их мгновенно (cacheGet/cacheSet/cacheDel/cacheIsFresh).
+   2) Заставка «стакан сока» — один раз на сессию вкладки при открытии
+      приложения; перезагрузка страницы и внутренние переходы её не
+      показывают. Сок убывает по реальным ответам сервера, отрисовка
+      догоняет плавно; при подвисании сети стакан вздрагивает; при
+      ошибке — сообщение и кнопка «Повторить».
+   3) Мини-индикатор «Обновляю…» в углу — только когда запрос висит
+      дольше полусекунды и заставки уже нет.
+   4) Хелпер свежести называется cacheIsFresh, чтобы не затирать
+      isFresh из ui.js.
 */
 
 (function () {
@@ -41,14 +44,12 @@
   window.Cache = {
     store: {
       set: function (key, data) { lsSet(fullKey(key), { t: Date.now(), d: data }); },
-      /* свежий кэш или null, если записи нет или ей больше 5 минут */
       get: function (key) {
         const r = lsGet(fullKey(key));
         if (!r) return null;
         if (Date.now() - r.t > CACHE_TTL) return null;
         return r.d;
       },
-      /* запись любого возраста — для схемы «показал из кэша, обновил в фоне» */
       peek: function (key) {
         const r = lsGet(fullKey(key));
         return r ? r.d : null;
@@ -57,10 +58,6 @@
     }
   };
 
-  /* ===== Совместимость со страницами =====
-     companies.js и event.js вызывают cacheGet/cacheSet/cacheDel/isFresh —
-     работаем поверх того же хранилища: cacheGet возвращает запись
-     любого возраста в виде { v: данные, t: время записи }. */
   window.cacheGet = function (key) {
     const r = lsGet(fullKey(key));
     return r ? { v: r.d, t: r.t } : null;
@@ -68,10 +65,9 @@
   window.cacheSet = function (key, data) { lsSet(fullKey(key), { t: Date.now(), d: data }); };
   window.cacheDel = function (key) { try { localStorage.removeItem(fullKey(key)); } catch (e) {} };
   window.cacheRemove = window.cacheDel;
-  window.isFresh = function (entry) {
+  window.cacheIsFresh = function (entry) {
     return !!(entry && entry.t && (Date.now() - entry.t < CACHE_TTL));
   };
-  /* полная очистка кэша текущего пользователя (не трогает прочие ключи) */
   window.cacheClear = function () {
     try {
       const p = CACHE_PREFIX + cacheUserKey() + '|';
@@ -111,12 +107,22 @@
       'background:#4caf50;color:#fff;cursor:pointer}' +
     '.dz-shake{animation:dz-shake .5s linear infinite}' +
     '@keyframes dz-shake{0%,100%{transform:translateX(0)}25%{transform:translateX(-1.5px)}75%{transform:translateX(1.5px)}}' +
-    '#dolzhok-pill{position:fixed;top:10px;right:10px;z-index:9990;display:none;align-items:center;' +
+    '#dolzhok-pill{position:fixed;bottom:12px;right:12px;z-index:9990;display:none;align-items:center;' +
       'gap:6px;background:rgba(255,255,255,.92);border:1px solid #d8c9a8;border-radius:14px;' +
       'padding:4px 10px;font-size:12px;color:#7a6543;box-shadow:0 2px 6px rgba(0,0,0,.08)}' +
     '#dolzhok-pill .dz-spin{width:10px;height:10px;border:2px solid #c9b78f;border-top-color:#4caf50;' +
       'border-radius:50%;animation:dz-rot .8s linear infinite}' +
     '@keyframes dz-rot{to{transform:rotate(360deg)}}';
+
+  /* заставка — только на входной странице приложения */
+  function isEntryPage() {
+    try {
+      const p = (location.pathname.split('/').pop() || '').toLowerCase();
+      return p === '' || p === 'index.html';
+    } catch (e) { return false; }
+  }
+
+  const PILL_DELAY = 500; /* показывать «Обновляю…» лишь если запрос висит дольше */
 
   const loader = {
     active: false,
@@ -125,6 +131,8 @@
     expected: 0,
     inflight: 0,
     flightStart: 0,
+    pendingSince: 0,
+    startedAt: 0,
     el: null,
     juice: null,
     cap: null,
@@ -133,16 +141,17 @@
     pill: null,
 
     init: function () {
-      let booted = false;
-      try { booted = localStorage.getItem('dolzhok:booted') !== null; } catch (e) {}
-
-      /* мини-индикатор фоновых запросов — нужен на любом старте */
       this.pill = document.createElement('div');
       this.pill.id = 'dolzhok-pill';
       this.pill.innerHTML = '<span class="dz-spin"></span>Обновляю…';
       document.body.appendChild(this.pill);
 
-      if (booted) return; /* тёплый старт — заставки нет */
+      if (!isEntryPage()) return; /* на внутренних экранах заставки нет */
+      /* один раз на сессию вкладки: перезагрузка страницы и возвраты
+         внутри приложения стакан не показывают */
+      let booted = false;
+      try { booted = sessionStorage.getItem('dolzhok:booted') !== null; } catch (e) {}
+      if (booted) return;
 
       const style = document.createElement('style');
       style.textContent = CSS;
@@ -178,6 +187,7 @@
       this.pct = document.getElementById('dz-pct');
       this.glass = document.getElementById('dz-glass');
       this.active = true;
+      this.startedAt = Date.now();
 
       const self = this;
       document.getElementById('dz-retry').addEventListener('click', function () {
@@ -187,7 +197,6 @@
       setInterval(function () { self.tick(); }, 300);
     },
 
-    /* сок убывает: уровень = 100 - прогресс */
     setLevel: function (pct) {
       if (!this.active || this.failed) return;
       const lvl = Math.max(0, 100 - pct);
@@ -203,7 +212,10 @@
 
     beginCall: function (action) {
       this.inflight++;
-      if (this.inflight === 1) this.flightStart = Date.now();
+      if (this.inflight === 1) {
+        this.flightStart = Date.now();
+        this.pendingSince = Date.now();
+      }
       if (!this.active || this.failed) return;
       const a = String(action || '').toLowerCase();
       if (a && !this['seen_' + a]) {
@@ -216,7 +228,7 @@
 
     endCall: function (ok) {
       this.inflight = Math.max(0, this.inflight - 1);
-      if (this.inflight === 0) this.flightStart = 0;
+      if (this.inflight === 0) { this.flightStart = 0; this.pendingSince = 0; }
       if (!this.active || this.failed) return;
       if (ok) {
         this.done++;
@@ -234,18 +246,21 @@
       return 'Загружаю…';
     },
 
-    /* экран готов — сок допит, заставка растворяется */
+    /* экран готов — сок допит, заставка растворяется.
+       На тёплом старте даём соку хотя бы секунду: не мигаем. */
     finishMain: function () {
       if (!this.active || this.failed) return;
       this.setLevel(100);
-      try { localStorage.setItem('dolzhok:booted', String(Date.now())); } catch (e) {}
+      const elapsed = Date.now() - this.startedAt;
+      const delay = Math.max(650, 1200 - elapsed);
       const ov = this.el, self = this;
       this.active = false;
+      try { sessionStorage.setItem('dolzhok:booted', '1'); } catch (e) {}
       setTimeout(function () {
         ov.classList.add('dz-fade');
         setTimeout(function () { if (ov.parentNode) ov.parentNode.removeChild(ov); }, 500);
         self.el = null;
-      }, 650);
+      }, delay);
     },
 
     fail: function (msg) {
@@ -254,19 +269,22 @@
       document.getElementById('dz-err-txt').textContent =
         'Не удалось загрузить данные' + (msg ? ': ' + msg : '');
       document.getElementById('dz-err').style.display = 'block';
-      this.glass.classList.remove('dz-shake');
+      if (this.glass) this.glass.classList.remove('dz-shake');
     },
 
     tick: function () {
-      /* вздрагивание при долгом запросе */
       if (this.active && !this.failed && this.glass) {
         const stuck = this.inflight > 0 && this.flightStart > 0 &&
           (Date.now() - this.flightStart > 4000);
         if (stuck) this.glass.classList.add('dz-shake');
         else this.glass.classList.remove('dz-shake');
       }
-      /* мини-индикатор в углу — когда заставки нет */
-      if (this.pill) this.pill.style.display = this.inflight > 0 ? 'flex' : 'none';
+      /* мини-индикатор: только без заставки и после полусекунды ожидания */
+      if (this.pill) {
+        const show = !this.active && this.inflight > 0 && this.pendingSince > 0 &&
+          (Date.now() - this.pendingSince > PILL_DELAY);
+        this.pill.style.display = show ? 'flex' : 'none';
+      }
     }
   };
 
@@ -286,14 +304,24 @@
 
   const origApi = window.api;
   const WRITE_RE = /(create|add|del|save|update|set|remove|edit|send|reg|join|upload)/i;
-  let n = 0;
 
   window.api = function (action, params, opts) {
     const isUpload = !!(opts && opts.dataUrl);
     const isRead = !isUpload && !WRITE_RE.test(String(action || ''));
-    const tag = ++n;
     loader.beginCall(action);
-    return origApi.call(window, action, params, opts).then(
+    let p;
+    try {
+      p = origApi.call(window, action, params, opts);
+    } catch (e) {
+      loader.endCall(false);
+      throw e;
+    }
+    if (!p || typeof p.then !== 'function') {
+      /* старый колбэк-стиль — не ломаем, только считаем */
+      loader.endCall(true);
+      return p;
+    }
+    return p.then(
       function (d) {
         if (isRead && d && typeof d === 'object') {
           Cache.store.set('last:' + action, d);

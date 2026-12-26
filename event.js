@@ -239,8 +239,7 @@ function render() {
       '<div class="row indent">' +
                 '<span class="row-title av-wrap">' + avatarHtml(avFor('participant', pid) || pPhoto(pid), cName(pid), 'md') +
           '<span>' + esc(cName(pid)) +
-            (Number(av.eff[pid].weight) !== 1 ? ' <span class="muted">вес ' + av.eff[pid].weight + '</span>' : '') +
-          '</span>' +
+            (Number(av.eff[pid].weight) !== 1 ? ' <span class="muted">вес ' + av.eff[pid].weight + '</span>' : '') + '</span>' +
         '</span>' +
         (editable ? '<button class="icon-btn" data-act="d-edit" data-id="' + esc(pid) + '" title="Редактировать">✎</button>' : '') +
         (editable ? '<button class="icon-btn" data-act="add-one" data-id="' + esc(pid) + '" title="Добавить отдельно">＋</button>' : '') +
@@ -254,8 +253,7 @@ function render() {
         '<div class="row indent">' +
                   '<span class="row-title av-wrap">' + avatarHtml(avFor('participant', pid) || pPhoto(pid), cName(pid), 'md') +
           '<span>' + esc(cName(pid)) +
-            (Number(av.eff[pid].weight) !== 1 ? ' <span class="muted">вес ' + av.eff[pid].weight + '</span>' : '') +
-          '</span>' +
+            (Number(av.eff[pid].weight) !== 1 ? ' <span class="muted">вес ' + av.eff[pid].weight + '</span>' : '') + '</span>' +
         '</span>' +
           (editable ? '<button class="icon-btn" data-act="d-edit" data-id="' + esc(pid) + '" title="Редактировать">✎</button>' : '') +
           (editable ? '<button class="icon-btn" data-act="add-one" data-id="' + esc(pid) + '" title="Добавить отдельно">＋</button>' : '') +
@@ -340,12 +338,10 @@ async function reload(force) {
   if (entry && entry.v && entry.v.company && entry.v.attendees) {
     state.ev = entry.v;
     render();
-    unblock(); // ← добавить: кэш уже на экране
+    unblock();
   }
-  if (!force && entry && entry.v && entry.v.company && entry.v.attendees && isFresh(entry)) 
-  unblock(); // ← добавить
-  return;
-  setLoading(true);
+  if (!force && entry && entry.v && entry.v.company && entry.v.attendees && cacheIsFresh(entry)) return;
+  if (!entry) setLoading(true);
   try {
     const d = await api('getEvent', { eventId: eventId, companyId: companyId });
     state.ev = d;
@@ -355,7 +351,7 @@ async function reload(force) {
     if (entry) setMsg('Нет связи — показаны сохранённые данные');
     else setMsg('Ошибка: ' + e.message, true);
   } finally {
-    setLoading(false);
+    if (!entry) setLoading(false);
     unblock();
     render();
   }
