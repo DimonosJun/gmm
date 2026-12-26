@@ -243,6 +243,7 @@ function render() {
             (Number(av.eff[pid].weight) !== 1 ? ' <span class="muted">вес ' + av.eff[pid].weight + '</span>' : '') +
           '</span>' +
         '</span>' +
+          (Number(av.eff[pid].weight) !== 1 ? ' <span class="muted">вес ' + av.eff[pid].weight + '</span>' : '') +
         '</span>' +
         (editable ? '<button class="icon-btn" data-act="d-edit" data-id="' + esc(pid) + '" title="Редактировать">✎</button>' : '') +
         (editable ? '<button class="icon-btn" data-act="add-one" data-id="' + esc(pid) + '" title="Добавить отдельно">＋</button>' : '') +
@@ -259,6 +260,7 @@ function render() {
             (Number(av.eff[pid].weight) !== 1 ? ' <span class="muted">вес ' + av.eff[pid].weight + '</span>' : '') +
           '</span>' +
         '</span>' +
+            (Number(av.eff[pid].weight) !== 1 ? ' <span class="muted">вес ' + av.eff[pid].weight + '</span>' : '') +
           '</span>' +
           (editable ? '<button class="icon-btn" data-act="d-edit" data-id="' + esc(pid) + '" title="Редактировать">✎</button>' : '') +
           (editable ? '<button class="icon-btn" data-act="add-one" data-id="' + esc(pid) + '" title="Добавить отдельно">＋</button>' : '') +
@@ -338,7 +340,9 @@ async function call(action, params) {
 
 async function reload(force) {
   const key = 'event:' + eventId;
-  const cached = (window.Cache && Cache.store) ? Cache.store.peek(key) : null;
+  let entry = null;
+  try { entry = (window.cacheGet) ? cacheGet(key) : null; } catch (e) {}
+  const cached = entry ? entry.v : ((window.Cache && Cache.store) ? Cache.store.peek(key) : null);
   // старый формат кэша (без company/attendees) не применяем
   if (cached && cached.company && cached.attendees) {
     state.ev = cached;
@@ -346,7 +350,8 @@ async function reload(force) {
     unblock(); /* встреча видна до ответа сети */
     setLoading(false);
   }
-  if (!force && cached && cached.company && cached.attendees && Cache.store.fresh(key)) return;
+  if (!force && cached && cached.company && cached.attendees && entry &&
+      (window.cacheIsFresh ? cacheIsFresh(entry) : (entry.t && (Date.now() - entry.t < 300000)))) return;
   setLoading(true);
   try {
     const d = await api('getEvent', { eventId: eventId, companyId: companyId });

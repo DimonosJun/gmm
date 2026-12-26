@@ -1,4 +1,5 @@
 'use strict';
+/* Dolzhok — страница компании, cache-first v34 */
 
 /* ===== Должок! — страница компании ===== */
 const companyId = new URLSearchParams(location.search).get('id');
@@ -24,72 +25,60 @@ function applyCompany(d) {
   }
 }
 
-// --- кэш: прямые обращения к Cache.store (обёртки cacheGet/cacheSet надёжнее не использовать) ---
-function cacheGet(key) { return (window.Cache && Cache.store) ? Cache.store.peek(key) : null; }
-function cacheSet(key, v) { if (window.Cache && Cache.store) Cache.store.set(key, v); }
-
-// --- прогрев: две последние встречи компании кладём в кэш в фоне ---
-function evTime(x) {
-  if (!x) return 0;
-  if (/^\d{2}\.\d{2}\.\d{4}/.test(String(x))) {
-    const p = String(x).split(/[ .]/);
-    return new Date(+p[2], +p[1] - 1, +p[0]).getTime();
-  }
-  const t = Date.parse(x);
-  return isNaN(t) ? 0 : t;
-}
-const warmed = {};
-function warmupEvents() {
-  if (warmed[companyId]) return;
-  const c = state.company;
-  const list = (c && (c.events || c.eventList)) || [];
-  if (!list.length) return;
-  warmed[companyId] = true;
-  const ids = list.slice()
-    .sort((a, b) => evTime(b.created || b.date || b.when || b.createdAt) - evTime(a.created || a.date || a.when || a.createdAt))
-    .slice(0, 2)
-    .map(e => e.id);
-  console.log('dolzhok: прогрев встреч', ids.join(', '));
-  ids.forEach(eid => {
-    const ek = 'event:' + eid;
-    if (Cache.store.fresh(ek)) return;
-    api('getEvent', { eventId: eid, companyId: companyId }).then(d => {
-      if (d && d.company) Cache.store.set(ek, d);
-    }).catch(() => {});
-  });
+/* прогрев: две последние встречи компании — в кэш, чтобы их открытие было мгновенным */
+function warmEvents() {
+  try {
+    if (!(window.Cache && Cache.store) || !state.company) return;
+    const list = state.company.events || state.company.eventList || [];
+    if (!list.length) return;
+    const ts = function (e) {
+      const v = (e && (e.created || e.datetime || e.when || e.createdAt || e.date)) || '';
+      const m = String(v).match(/^(\d{2})\.(\d{2})\.(\d{4})/);
+      if (m) { const t = new Date(m[3] + '-' + m[2] + '-' + m[1]).getTime(); if (!isNaN(t)) return t; }
+      const t2 = Date.parse(v);
+      return isNaN(t2) ? 0 : t2;
+    };
+    const two = list.slice().sort(function (a, b) { return ts(b) - ts(a); }).slice(0, 2);
+    console.log('dolzhok: прогрев встреч ' + two.map(function (e) { return e.id; }).join(', '));
+    two.forEach(function (e) {
+      if (!e || !e.id) return;
+      const k = 'event:' + e.id;
+      const cur = (window.cacheGet) ? cacheGet(k) : null;
+      if (cur && window.cacheIsFresh && cacheIsFresh(cur)) return;
+      api('getEvent', { eventId: e.id, companyId: companyId }).then(function (d) {
+        if (d) Cache.store.set(k, d);
+      }).catch(function () {});
+    });
+  } catch (err) {}
 }
 
 async function reload(force) {
   const key = 'company:' + companyId;
-  const entry = cacheGet(key);
+  let entry = null;
+  try { entry = (window.cacheGet) ? cacheGet(key) : null; } catch (e) {}
   if (entry && entry.v) {
     state.company = entry.v;
     renderCompany();
-    setLoading(false);
-    console.log('dolzhok: компания — открыта из кэша, сеть обновит в фоне');
+    console.log('dolzhok: компания — открыта из кэша (' + key + ')');
   } else {
-    console.log('dolzhok: компания — кэша нет, грузим из таблицы');
-    try {
-      const ks = [];
-      for (let i = 0; i < localStorage.length; i++) ks.push(localStorage.key(i));
-      console.log('dolzhok: ключи хранилища:', ks.filter(k => /company|event|last/.test(k)).join(' | ') || '(пусто)');
-    } catch (e) {}
-    setLoading(true);
+    console.log('dolzhok: компания — кэша нет (' + key + '), грузим из таблицы');
   }
+  if (!entry) setLoading(true);
   try {
     const d = await api('getCompany', { companyId: companyId });
     state.company = d;
     cacheSet(key, d);
     console.log('dolzhok: компания — данные сохранены в кэш');
     setMsg('');
+    renderCompany();
   } catch (e) {
-    if (entry && entry.v) setMsg('Нет связи — показаны сохранённые данные');
+    if (entry) setMsg('Нет связи — показаны сохранённые данные');
     else setMsg('Ошибка: ' + e.message, true);
   } finally {
     setLoading(false);
     renderCompany();
-    warmupEvents();
   }
+  warmEvents();
 }
 
 async function mutate(action, params, optimistic) {
@@ -325,6 +314,7 @@ $('create-event').addEventListener('click', async function () {
   try {
     const d = await api('createEvent', { companyId: companyId, name: name });
     if (d && d.id) {
+      try { (window.cacheDel || function () {})('company:' + companyId); } catch (e) {}
       location.href = './event.html?companyId=' + encodeURIComponent(companyId) + '&id=' + encodeURIComponent(d.id);
       return;
     }
@@ -353,5 +343,3 @@ $('create-event').addEventListener('click', async function () {
   await reload(false);
 })();
 window.avatarsChanged = function () { renderCompany(); };
-
-console.log('dolzhok: company — cache-first активен (v33)');

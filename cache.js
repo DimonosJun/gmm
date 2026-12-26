@@ -1,239 +1,321 @@
-/* dolzhok cache.js v5 — заставка-стакан, кэш ответов api. Плашка «Обновляю…» убрана. */
+'use strict';
+
+/* ===== Должок! — кэш и заставка загрузки, v2 =====
+   1) Хранилище: READ-ответы api складываются в localStorage,
+      чтобы следующим шагом показывать экраны мгновенно из кэша.
+   2) Заставка «стакан сока» — только на холодном старте: сок убывает
+      по реальным ответам сервера, отрисовка догоняет плавно; при
+      подвисании сети стакан вздрагивает; при ошибке — сообщение и
+      кнопка «Повторить». На тёплом старте — маленький индикатор в углу.
+   3) v2: страницы вызывают cacheGet/cacheSet/cacheDel/isFresh —
+      добавлены совместимые обёртки над тем же хранилищем.
+*/
+
 (function () {
-  'use strict';
 
-  var VERSION = 'cache.js v5';
-  var TTL = 5 * 60 * 1000;          /* 5 минут */
-  var USER_KEY = 'dolzhok:cache:user';
-  var SPLASH_FLAG = 'dolzhok:splash:shown';
+  /* ===== Хранилище ===== */
 
-  /* ---------- хранилище: localStorage -> sessionStorage -> память вкладки ---------- */
-  var mem = {};
-  var store = (function () {
-    try { localStorage.setItem('dolzhok:probe', '1'); localStorage.removeItem('dolzhok:probe'); return localStorage; } catch (e) {}
-    try { sessionStorage.setItem('dolzhok:probe', '1'); sessionStorage.removeItem('dolzhok:probe'); return sessionStorage; } catch (e) {}
-    return null;
-  })();
+  const CACHE_TTL = 5 * 60 * 1000; /* 5 минут */
+  const CACHE_PREFIX = 'dolzhok:cache:';
 
-  function uid() {
-    try { return store ? (store.getItem(USER_KEY) || '') : ''; } catch (e) { return ''; }
-  }
-  function fkey(k) { return 'dolzhok:' + (uid() || 'anon') + ':' + k; }
-
-  function readRaw(k) {
+  function cacheUserKey() {
     try {
-      if (store) {
-        var s = store.getItem(fkey(k));
-        return s ? JSON.parse(s) : null;
+      if (window.VK_SIGN_PARAMS && window.VK_SIGN_PARAMS.vk_user_id) {
+        return String(window.VK_SIGN_PARAMS.vk_user_id);
       }
     } catch (e) {}
-    return mem[fkey(k)] || null;
-  }
-  function cacheSet(k, v) {
-    var rec = { v: v, t: Date.now() };
-    try { if (store) { store.setItem(fkey(k), JSON.stringify(rec)); return; } } catch (e) {}
-    mem[fkey(k)] = rec;
-  }
-  function cacheGet(k) { var r = readRaw(k); return r ? r.v : null; }
-  function cacheIsFresh(k) { var r = readRaw(k); return !!(r && Date.now() - r.t < TTL); }
-  function cacheDel(k) {
-    try { if (store) store.removeItem(fkey(k)); } catch (e) {}
-    delete mem[fkey(k)];
+    if (window.VK_USER_ID) return String(window.VK_USER_ID);
+    return 'anon';
   }
 
-  window.Cache = { store: { get: cacheGet, set: cacheSet, peek: cacheGet, fresh: cacheIsFresh, remove: cacheDel }, TTL: TTL };
-  window.cacheGet = cacheGet;
-  window.cacheSet = cacheSet;
-  window.cacheDel = cacheDel;
-  window.cacheIsFresh = cacheIsFresh;
-
-  /* ---------- заставка: стакан сока ---------- */
-  var sp = null, spFill = null, spLabel = null, spPct = null, spErr = null;
-  var target = 0, shownPct = 0, splashOn = false, finished = false;
-  var pending = 0, shakeTimer = null;
-
-  function allowSplash() {
-    try { return !sessionStorage.getItem(SPLASH_FLAG); } catch (e) { return false; }
-  }
-  function markSplash() {
-    try { sessionStorage.setItem(SPLASH_FLAG, '1'); } catch (e) {}
+  function lsSet(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+  function lsGet(k) {
+    try {
+      const raw = localStorage.getItem(k);
+      return raw ? JSON.parse(raw) : null;
+    } catch (e) { return null; }
   }
 
-  function buildSplash() {
-    var d = document.createElement('div');
-    d.id = 'dolzhok-splash';
-    d.style.cssText = 'position:fixed;left:0;top:0;right:0;bottom:0;z-index:9999;background:#f4f7f4;' +
-      'display:flex;flex-direction:column;align-items:center;justify-content:center;font-family:Arial,Helvetica,sans-serif;';
-    d.innerHTML =
-      '<div class="dz-glass" style="position:relative;width:96px;height:140px;border:6px solid #7fae7f;' +
-        'border-top-width:10px;border-radius:10px 10px 26px 26px;overflow:hidden;background:#fff;">' +
-        '<div class="dz-juice" style="position:absolute;left:0;right:0;bottom:0;height:100%;' +
-          'background:linear-gradient(#ffcf5e,#f6a623);transition:height .7s ease;"></div>' +
-        '<div class="dz-bubbles" style="position:absolute;left:0;top:0;right:0;bottom:0;pointer-events:none;"></div>' +
-      '</div>' +
-      '<div class="dz-label" style="margin-top:18px;color:#3c5a3c;font-size:15px;">Загружаю…</div>' +
-      '<div class="dz-pct" style="margin-top:6px;color:#7fae7f;font-size:13px;font-weight:bold;">0%</div>' +
-      '<div class="dz-err" style="display:none;margin-top:16px;text-align:center;color:#a33;font-size:14px;max-width:260px;"></div>';
-    document.body.appendChild(d);
-    sp = d;
-    spFill = d.querySelector('.dz-juice');
-    spLabel = d.querySelector('.dz-label');
-    spPct = d.querySelector('.dz-pct');
-    spErr = d.querySelector('.dz-err');
-    var bub = d.querySelector('.dz-bubbles');
-    for (var i = 0; i < 6; i++) {
-      var b = document.createElement('i');
-      b.style.cssText = 'position:absolute;bottom:-8px;width:6px;height:6px;border-radius:50%;' +
-        'background:rgba(255,255,255,.75);left:' + (8 + i * 14) + 'px;animation:dz-rise 2.' + (4 + i) + 's linear infinite;';
-      bub.appendChild(b);
-    }
-    var st = document.createElement('style');
-    st.textContent =
-      '@keyframes dz-rise{0%{transform:translateY(0);opacity:0}20%{opacity:1}100%{transform:translateY(-120px);opacity:0}}' +
-      '@keyframes dz-shake{0%,100%{transform:translateX(0)}25%{transform:translateX(-2px)}75%{transform:translateX(2px)}}' +
-      '#dolzhok-splash.dz-wait .dz-glass{animation:dz-shake .35s linear infinite;}' +
-      '#dolzhok-splash.dz-out{opacity:0;transition:opacity .45s ease;}';
-    document.head.appendChild(st);
-  }
+  function fullKey(key) { return CACHE_PREFIX + cacheUserKey() + '|' + key; }
 
-  function renderSplash() {
-    if (!spFill) return;
-    spFill.style.height = Math.max(0, 100 - shownPct) + '%';
-    spPct.textContent = shownPct + '%';
-  }
-  function setLabel(t) { if (spLabel && splashOn) spLabel.textContent = t; }
-
-  function glide() {
-    var iv = setInterval(function () {
-      if (shownPct < target) {
-        shownPct = Math.min(target, shownPct + 2);
-        renderSplash();
-      } else { clearInterval(iv); }
-    }, 30);
-  }
-
-  function finish() {
-    if (finished || !splashOn) return;
-    finished = true;
-    target = 100;
-    setLabel('Готово');
-    var iv = setInterval(function () {
-      shownPct = Math.min(100, shownPct + 5);
-      renderSplash();
-      if (shownPct >= 100) {
-        clearInterval(iv);
-        if (sp) {
-          sp.classList.add('dz-out');
-          setTimeout(function () { if (sp && sp.parentNode) sp.parentNode.removeChild(sp); sp = null; }, 500);
-        }
+  /* базовый поиск: сначала свой скоуп, затем любой другой (id пользователя ВК
+     бывает ещё не готов в момент чтения — тогда запись могла лечь в anon) */
+  function findEntry(key) {
+    const cur = lsGet(fullKey(key));
+    if (cur) return cur;
+    try {
+      const suffix = '|' + key;
+      let best = null;
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (!k || k.lastIndexOf(CACHE_PREFIX, 0) !== 0 || k.slice(-suffix.length) !== suffix) continue;
+        const r = lsGet(k);
+        if (r && (!best || (r.t || 0) > (best.t || 0))) best = r;
       }
-    }, 40);
+      return best;
+    } catch (e) { return null; }
   }
 
-  function fail(msg) {
-    if (!splashOn || finished) return;
-    finished = true;
-    if (sp) {
-      sp.classList.remove('dz-wait');
-      spErr.style.display = 'block';
-      spErr.appendChild(document.createTextNode('Не удалось загрузить данные' + (msg ? ': ' + msg : '') + '.'));
-      var br = document.createElement('br');
-      var btn = document.createElement('button');
-      btn.textContent = 'Повторить';
-      btn.style.cssText = 'margin-top:12px;padding:10px 22px;border:0;border-radius:10px;background:#7fae7f;color:#fff;font-size:15px;cursor:pointer;';
-      btn.onclick = function () { location.reload(); };
-      spErr.appendChild(br);
-      spErr.appendChild(btn);
+  window.Cache = {
+    store: {
+      set: function (key, data) { lsSet(fullKey(key), { t: Date.now(), d: data }); },
+      /* свежий кэш или null, если записи нет или ей больше 5 минут */
+      get: function (key) {
+        const r = findEntry(key);
+        if (!r) return null;
+        if (Date.now() - r.t > CACHE_TTL) return null;
+        return r.d;
+      },
+      /* запись любого возраста — для схемы «показал из кэша, обновил в фоне» */
+      peek: function (key) {
+        const r = findEntry(key);
+        return r ? r.d : null;
+      },
+      remove: function (key) { try { localStorage.removeItem(fullKey(key)); } catch (e) {} }
     }
-  }
-
-  function watchMain() {
-    var iv = setInterval(function () {
-      var m = document.getElementById('main');
-      if (m && m.offsetParent !== null && pending === 0) { clearInterval(iv); finish(); }
-    }, 200);
-    setTimeout(function () { clearInterval(iv); if (!finished) finish(); }, 20000);
-  }
-
-  function showSplash() {
-    splashOn = true;
-    markSplash();
-    buildSplash();
-    renderSplash();
-    watchMain();
-  }
-
-  function pendStart() {
-    pending++;
-    if (splashOn && !finished) {
-      clearTimeout(shakeTimer);
-      shakeTimer = setTimeout(function () {
-        if (pending > 0 && sp) sp.classList.add('dz-wait');
-      }, 3000);
-    }
-  }
-  function pendEnd(ok, err) {
-    pending = Math.max(0, pending - 1);
-    if (pending === 0 && sp) sp.classList.remove('dz-wait');
-    if (!ok && splashOn && !finished) {
-      fail((err && (err.error_msg || err.message)) || '');
-    }
-  }
-
-  /* ---------- обёртка над api: READ-ответы в кэш, прогресс на заставке ---------- */
-  function isRead(action) {
-    return !/(create|add|del|save|update|set|send|join|leave|remove|pay|mark|check)/i.test(action);
-  }
-  function labelFor(action) {
-    if (/compan/i.test(action)) return 'Загружаю компании…';
-    if (/member|user|participant|family/i.test(action)) return 'Загружаю участников…';
-    if (/event|meet/i.test(action)) return 'Загружаю встречи…';
-    if (/photo|avatar|img/i.test(action)) return 'Загружаю фото…';
-    return 'Загружаю…';
-  }
-  function onSuccess(action) {
-    if (!splashOn || finished) return;
-    var t = target;
-    if (/compan/i.test(action)) t = Math.max(t, 30);
-    else if (/member|user|participant|family/i.test(action)) t = Math.max(t, 60);
-    else if (/event|meet/i.test(action)) t = Math.max(t, 85);
-    else if (/photo|avatar|img/i.test(action)) t = Math.max(t, 95);
-    else t = Math.min(90, t + 12);
-    target = t;
-    setLabel(labelFor(action));
-    glide();
-  }
-
-  var rawApi = window.api;
-  window.api = function (action, params, onOk, onErr) {
-    pendStart();
-    if (typeof onOk === 'function') {
-      return rawApi.call(this, action, params, function (data) {
-        if (isRead(action)) cacheSet('last:' + action, data);
-        pendEnd(true);
-        onSuccess(action);
-        if (onOk) onOk(data);
-      }, function (err) {
-        pendEnd(false, err);
-        if (onErr) onErr(err);
-      });
-    }
-    var res = rawApi.call(this, action, params);
-    if (res && typeof res.then === 'function') {
-      return res.then(function (data) {
-        if (isRead(action)) cacheSet('last:' + action, data);
-        pendEnd(true);
-        onSuccess(action);
-        return data;
-      }, function (err) {
-        pendEnd(false, err);
-        throw err;
-      });
-    }
-    pendEnd(true);
-    return res;
   };
 
-  try { console.log('dolzhok: ' + VERSION + ' — активен'); } catch (e) {}
-  if (allowSplash()) showSplash();
+  /* ===== Совместимость со страницами =====
+     companies.js и event.js вызывают cacheGet/cacheSet/cacheDel/isFresh —
+     работаем поверх того же хранилища: cacheGet возвращает запись
+     любого возраста в виде { v: данные, t: время записи }. */
+  window.cacheGet = function (key) {
+    const r = findEntry(key);
+    return r ? { v: r.d, t: r.t } : null;
+  };
+  window.cacheSet = function (key, data) { lsSet(fullKey(key), { t: Date.now(), d: data }); };
+  window.cacheDel = function (key) { try { localStorage.removeItem(fullKey(key)); } catch (e) {} };
+  window.cacheRemove = window.cacheDel;
+  window.isFresh = function (entry) {
+    return !!(entry && entry.t && (Date.now() - entry.t < CACHE_TTL));
+  };
+  window.cacheIsFresh = window.isFresh;
+  /* полная очистка кэша текущего пользователя (не трогает прочие ключи) */
+  window.cacheClear = function () {
+    try {
+      const p = CACHE_PREFIX + cacheUserKey() + '|';
+      const kill = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && k.indexOf(p) === 0) kill.push(k);
+      }
+      kill.forEach(function (k) { localStorage.removeItem(k); });
+    } catch (e) {}
+  };
+
+  /* ===== Заставка «стакан сока» ===== */
+
+  const CSS = '' +
+    '#dolzhok-splash{position:fixed;left:0;top:0;right:0;bottom:0;z-index:9999;' +
+      'display:flex;flex-direction:column;align-items:center;justify-content:center;' +
+      'background:linear-gradient(#fdfaf4,#f3ead9);transition:opacity .45s ease;font-family:inherit}' +
+    '#dolzhok-splash.dz-fade{opacity:0;pointer-events:none}' +
+    '.dz-glass{position:relative;width:76px;height:106px;overflow:visible}' +
+    '.dz-glass-body{position:absolute;left:0;top:14px;right:0;bottom:0;overflow:hidden;' +
+      'background:rgba(255,255,255,.55);border:3px solid rgba(122,90,58,.55);' +
+      'border-top:none;border-radius:6px 6px 26px 26px}' +
+    '.dz-juice{position:absolute;left:0;right:0;bottom:0;height:100%;' +
+      'background:linear-gradient(#ffbe55,#ff9a2e);border-top:4px solid rgba(255,255,255,.6);' +
+      'transition:height .7s cubic-bezier(.4,.1,.3,1)}' +
+    '.dz-bub{position:absolute;width:6px;height:6px;border-radius:50%;background:rgba(255,255,255,.55);' +
+      'animation:dz-bub 2.4s linear infinite}' +
+    '@keyframes dz-bub{0%{transform:translateY(0);opacity:.7}90%{opacity:0}100%{transform:translateY(-70px);opacity:0}}' +
+    '.dz-straw{position:absolute;right:12px;top:-30px;width:9px;height:74px;border-radius:5px;' +
+      'background:#4caf50;transform:rotate(16deg);transform-origin:bottom center}' +
+    '.dz-cap{margin-top:18px;font-size:15px;color:#5a4632;min-height:20px;text-align:center;padding:0 16px}' +
+    '.dz-pct{font-size:13px;color:#9a8264;margin-top:4px}' +
+    '.dz-err{display:none;margin-top:16px;text-align:center;padding:0 20px}' +
+    '.dz-err-txt{font-size:15px;color:#a04030;margin-bottom:10px}' +
+    '.dz-err button{font-size:15px;padding:8px 22px;border-radius:10px;border:none;' +
+      'background:#4caf50;color:#fff;cursor:pointer}' +
+    '.dz-shake{animation:dz-shake .5s linear infinite}' +
+    '@keyframes dz-shake{0%,100%{transform:translateX(0)}25%{transform:translateX(-1.5px)}75%{transform:translateX(1.5px)}}' +
+    '';
+
+  const loader = {
+    active: false,
+    failed: false,
+    done: 0,
+    expected: 0,
+    inflight: 0,
+    flightStart: 0,
+    el: null,
+    juice: null,
+    cap: null,
+    pct: null,
+    glass: null,
+
+    init: function () {
+      let booted = false;
+      try { booted = localStorage.getItem('dolzhok:booted') !== null; } catch (e) {}
+
+      if (booted) return; /* тёплый старт — заставки нет */
+
+      const style = document.createElement('style');
+      style.textContent = CSS;
+      document.head.appendChild(style);
+
+      const ov = document.createElement('div');
+      ov.id = 'dolzhok-splash';
+      ov.innerHTML =
+        '<div class="dz-glass" id="dz-glass">' +
+          '<div class="dz-straw"></div>' +
+          '<div class="dz-glass-body">' +
+            '<div class="dz-juice" id="dz-juice">' +
+              '<span class="dz-bub" style="left:22%;animation-delay:0s"></span>' +
+              '<span class="dz-bub" style="left:52%;animation-delay:.9s"></span>' +
+              '<span class="dz-bub" style="left:70%;animation-delay:1.6s"></span>' +
+            '</div>' +
+          '</div>' +
+        '</div>' +
+        '<div class="dz-cap" id="dz-cap">Загружаю…</div>' +
+        '<div class="dz-pct" id="dz-pct">0%</div>' +
+        '<div class="dz-err" id="dz-err">' +
+          '<div class="dz-err-txt" id="dz-err-txt">Не удалось загрузить данные</div>' +
+          '<button id="dz-retry">Повторить</button>' +
+        '</div>';
+      document.body.appendChild(ov);
+
+      const boot = document.getElementById('boot');
+      if (boot) boot.style.display = 'none';
+
+      this.el = ov;
+      this.juice = document.getElementById('dz-juice');
+      this.cap = document.getElementById('dz-cap');
+      this.pct = document.getElementById('dz-pct');
+      this.glass = document.getElementById('dz-glass');
+      this.active = true;
+
+      const self = this;
+      document.getElementById('dz-retry').addEventListener('click', function () {
+        location.reload();
+      });
+
+      setInterval(function () { self.tick(); }, 300);
+    },
+
+    /* сок убывает: уровень = 100 - прогресс */
+    setLevel: function (pct) {
+      if (!this.active || this.failed) return;
+      const lvl = Math.max(0, 100 - pct);
+      this.juice.style.height = lvl + '%';
+      this.pct.textContent = pct + '%';
+    },
+
+    recompute: function () {
+      const exp = Math.max(this.expected, 1);
+      const pct = Math.min(92, Math.round(this.done / exp * 92));
+      this.setLevel(pct);
+    },
+
+    beginCall: function (action) {
+      this.inflight++;
+      if (this.inflight === 1) this.flightStart = Date.now();
+      if (!this.active || this.failed) return;
+      const a = String(action || '').toLowerCase();
+      if (a && !this['seen_' + a]) {
+        this['seen_' + a] = 1;
+        this.expected++;
+        this.recompute();
+      }
+      this.cap.textContent = this.labelFor(action);
+    },
+
+    endCall: function (ok) {
+      this.inflight = Math.max(0, this.inflight - 1);
+      if (this.inflight === 0) this.flightStart = 0;
+      if (!this.active || this.failed) return;
+      if (ok) {
+        this.done++;
+        this.recompute();
+      }
+    },
+
+    labelFor: function (action) {
+      const a = String(action || '').toLowerCase();
+      if (a.indexOf('compan') >= 0) return 'Загружаю компании…';
+      if (a.indexOf('member') >= 0 || a.indexOf('part') >= 0) return 'Загружаю участников…';
+      if (a.indexOf('event') >= 0 || a.indexOf('meet') >= 0) return 'Загружаю встречи…';
+      if (a.indexOf('fam') >= 0) return 'Загружаю семьи…';
+      if (a.indexOf('avatar') >= 0 || a.indexOf('photo') >= 0) return 'Загружаю фото…';
+      return 'Загружаю…';
+    },
+
+    /* экран готов — сок допит, заставка растворяется */
+    finishMain: function () {
+      if (!this.active || this.failed) return;
+      this.setLevel(100);
+      try { localStorage.setItem('dolzhok:booted', String(Date.now())); } catch (e) {}
+      const ov = this.el, self = this;
+      this.active = false;
+      setTimeout(function () {
+        ov.classList.add('dz-fade');
+        setTimeout(function () { if (ov.parentNode) ov.parentNode.removeChild(ov); }, 500);
+        self.el = null;
+      }, 650);
+    },
+
+    fail: function (msg) {
+      if (!this.active || this.failed) return;
+      this.failed = true;
+      document.getElementById('dz-err-txt').textContent =
+        'Не удалось загрузить данные' + (msg ? ': ' + msg : '');
+      document.getElementById('dz-err').style.display = 'block';
+      this.glass.classList.remove('dz-shake');
+    },
+
+    tick: function () {
+      /* вздрагивание при долгом запросе */
+      if (this.active && !this.failed && this.glass) {
+        const stuck = this.inflight > 0 && this.flightStart > 0 &&
+          (Date.now() - this.flightStart > 4000);
+        if (stuck) this.glass.classList.add('dz-shake');
+        else this.glass.classList.remove('dz-shake');
+      }
+    }
+  };
+
+  loader.init();
+
+  /* когда #main стал видимым — загрузка считается завершённой */
+  const mainEl = document.getElementById('main');
+  if (mainEl && window.MutationObserver) {
+    const mo = new MutationObserver(function () {
+      if (mainEl.style.display !== 'none') loader.finishMain();
+    });
+    mo.observe(mainEl, { attributes: true, attributeFilter: ['style'] });
+    if (mainEl.style.display !== 'none') loader.finishMain();
+  }
+
+  console.log('dolzhok: cache.js v6 — активен');
+
+  /* ===== Обёртка над api: READ-ответы — в кэш ===== */
+
+  const origApi = window.api;
+  const WRITE_RE = /(create|add|del|save|update|set|remove|edit|send|reg|join|upload)/i;
+  let n = 0;
+
+  window.api = function (action, params, opts) {
+    const isUpload = !!(opts && opts.dataUrl);
+    const isRead = !isUpload && !WRITE_RE.test(String(action || ''));
+    const tag = ++n;
+    loader.beginCall(action);
+    return origApi.call(window, action, params, opts).then(
+      function (d) {
+        if (isRead && d && typeof d === 'object') {
+          Cache.store.set('last:' + action, d);
+        }
+        loader.endCall(true);
+        return d;
+      },
+      function (e) {
+        loader.endCall(false);
+        if (loader.active && !loader.failed) {
+          loader.fail(e && e.message ? e.message : 'нет связи с сервером');
+        }
+        throw e;
+      }
+    );
+  };
+
 })();
