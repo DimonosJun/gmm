@@ -344,8 +344,11 @@ async function reload(force) {
   if (entry && entry.v && entry.v.company && entry.v.attendees) {
     state.ev = entry.v;
     render();
+    unblock(); // ← добавить: кэш уже на экране
   }
-  if (!force && entry && entry.v && entry.v.company && entry.v.attendees && isFresh(entry)) return;
+  if (!force && entry && entry.v && entry.v.company && entry.v.attendees && isFresh(entry)) 
+  unblock(); // ← добавить
+  return;
   setLoading(true);
   try {
     const d = await api('getEvent', { eventId: eventId, companyId: companyId });
