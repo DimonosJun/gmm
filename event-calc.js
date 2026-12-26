@@ -9,6 +9,33 @@ function unitDisplayName(u) {
   return n;
 }
 
+/* аватар юнита расчёта вместо имени: подсказка держит название (у семьи — с пометкой
+   о покупках «не евших» участников) */
+function unitAvatarHtml(u, size) {
+  const at = (state.ev && state.ev.attendees) || [];
+  const k = String(u.key || '');
+  let pid = '';
+  if (k.indexOf('I:') === 0) {
+    const a = at.find(x => x.epId === k.slice(2));
+    if (a) pid = a.participantId;
+  } else if (k.indexOf('F:') === 0) {
+    const fid = k.slice(2);
+    const members = at.filter(x => String(x.familyId) === String(fid));
+    const payer = members.find(x => x.isPayer) || members[0];
+    if (payer) pid = payer.participantId;
+  } else if (k.indexOf('X:') === 0) {
+    pid = k.slice(2); // внешний покупатель — это реальный участник компании
+  }
+  if (!pid) {
+    const nm = u.name || '?';
+    const ch = (typeof initialsFor === 'function') ? initialsFor(nm) : nm.charAt(0).toUpperCase();
+    return '<span class="avatar av-' + (size || 'sm') + '" title="' + esc(nm) + '">' +
+      '<span class="av-letter">' + esc(ch) + '</span></span>';
+  }
+  return '<span class="av-tip" title="' + esc(unitDisplayName(u)) + '">' +
+    avatarHtml(avFor('participant', pid) || pPhoto(pid), u.name || '?', size || 'sm') + '</span>';
+}
+
 function computeCalc() {
   const res = { transfers: [], rounding: [], perPerson: [] };
   if (!state.ev || !state.ev.attendees) return res;
@@ -113,11 +140,13 @@ function computeCalc() {
   });
   res.rounding = Object.keys(bonus)
     .filter(k => bonus[k] > 0)
-    .map(k => ({ name: units[k].name || '?', amount: bonus[k] }));
+    .map(k => ({ key: k, unit: units[k], name: units[k].name || '?', amount: bonus[k] }));
 
   // статистика по людям: числа в порядке покупок, 0 если не ел
   res.perPerson = at.map(a => {
-    const parts = shares[a.participantId].map(v => v || 0);
+    const got = shares[a.participantId] || [];
+    const parts = []; // заполняем по числу покупок: «дыры» не пропадут — будет честный 0
+    for (let idx = 0; idx < pus.length; idx++) parts.push(got[idx] || 0);
     return {
       name: a.name,
       participantId: a.participantId,
@@ -198,7 +227,11 @@ function renderCalc() {
      html += r.transfers.map(t => {
       const isOn = !!(paid[String(t.from.key) + '>' + String(t.to.key)]);
       const allowed = canToggleTransfer(t);
-      return '<div class="row"><span class="row-title">' + esc(t.from.name) + ' → ' + esc(unitDisplayName(t.to)) + '</span>' +
+      return '<div class="row"><span class="row-title av-wrap">' +
+        unitAvatarHtml(t.from, 'sm') +
+        '<span class="muted" style="margin:0 5px">→</span>' +
+        unitAvatarHtml(t.to, 'sm') +
+        '</span>' +
         '<span class="pu-amount">' + t.amount.toLocaleString('ru-RU') + ' ₽</span>' +
         '<label class="check' + (isOn ? ' t-paid-on' : '') + '"><input type="checkbox" data-act="t-paid"' +
         ' data-from="' + esc(t.from.key) + '" data-to="' + esc(t.to.key) + '"' +
@@ -206,7 +239,9 @@ function renderCalc() {
     }).join('');
     if (r.rounding.length) {
       html += '<div class="row"><span class="row-title muted">Округление в пользу:</span>' +
-        '<span class="muted">' + r.rounding.map(x => esc(x.name) + ' +' + x.amount.toLocaleString('ru-RU') + ' ₽').join(' · ') + '</span></div>';
+        '<span class="muted">' + r.rounding.map(x =>
+          unitAvatarHtml(x.unit, 'sm') + ' +' + x.amount.toLocaleString('ru-RU') + ' ₽'
+        ).join('<span style="margin:0 5px">·</span>') + '</span></div>';
     }
   } else {
     html += '<div class="empty">Все расчёты сошлись — переводить не нужно.</div>';
@@ -218,9 +253,11 @@ function renderCalc() {
     const allZero = p.parts.every(v => !v);
     const expr = (p.parts.length <= 1 || allZero) ? (p.sum.toLocaleString('ru-RU') + ' ₽')
       : p.parts.join(' + ') + ' = ' + p.sum.toLocaleString('ru-RU') + ' ₽';
-        return '<div class="row"><span class="row-title av-wrap">' +
-      avatarHtml(avFor('participant', p.participantId) || pPhoto(p.participantId), p.name, 'sm') +
-      '<span>' + esc(p.name) + ': ' + expr + '</span></span></div>';
+    return '<div class="row"><span class="row-title av-wrap">' +
+      '<span class="av-tip" title="' + esc(p.name) + '">' +
+        avatarHtml(avFor('participant', p.participantId) || pPhoto(p.participantId), p.name, 'sm') +
+      '</span>' +
+      '<span style="margin-left:5px">' + expr + '</span></span></div>';
   }).join('');
   el.innerHTML = html;
 }
