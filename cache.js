@@ -1,25 +1,30 @@
 'use strict';
 
-/* ===== Должок! — кэш и заставка загрузки, v3 =====
-   1) Хранилище: READ-ответы api складываются в localStorage,
-      страницы читают их мгновенно (cacheGet/cacheSet/cacheDel/cacheIsFresh).
-   2) Заставка «стакан сока» — один раз на сессию вкладки при открытии
-      приложения; перезагрузка страницы и внутренние переходы её не
-      показывают. Сок убывает по реальным ответам сервера, отрисовка
-      догоняет плавно; при подвисании сети стакан вздрагивает; при
-      ошибке — сообщение и кнопка «Повторить».
-   3) Мини-индикатор «Обновляю…» в углу — только когда запрос висит
-      дольше полусекунды и заставки уже нет.
-   4) Хелпер свежести называется cacheIsFresh, чтобы не затирать
-      isFresh из ui.js.
+/* ===== Посиделки — кэш и заставка загрузки, v4 =====
+   1) Хранилище: READ-ответы api складываются в кэш (localStorage,
+      с запасными вариантами), страницы читают его напрямую через
+      Cache.store — мгновенный показ, обновление в фоне.
+   2) Заставка «стакан сока» — один раз за сессию вкладки: сок убывает
+      по реальным ответам сервера; при ошибке — сообщение и «Повторить».
+   3) Мини-индикатор «Обновляю…» живёт на ЛЮБОМ старте и виден только,
+      пока в полёте есть запрос (дольше полусекунды).
 */
 
 (function () {
 
-  /* ===== Хранилище ===== */
+  /* ===== Хранилище: localStorage → sessionStorage → память ===== */
 
   const CACHE_TTL = 5 * 60 * 1000; /* 5 минут */
   const CACHE_PREFIX = 'dolzhok:cache:';
+  const mem = {};
+  let ls = null;
+
+  function probe(store) {
+    try { store.setItem('__dz_probe', '1'); store.removeItem('__dz_probe'); return store; }
+    catch (e) { return null; }
+  }
+  try { if (typeof localStorage !== 'undefined') ls = probe(localStorage); } catch (e) {}
+  if (!ls) { try { if (typeof sessionStorage !== 'undefined') ls = probe(sessionStorage); } catch (e) {} }
 
   function cacheUserKey() {
     try {
@@ -31,56 +36,54 @@
     return 'anon';
   }
 
-  function lsSet(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
-  function lsGet(k) {
-    try {
-      const raw = localStorage.getItem(k);
-      return raw ? JSON.parse(raw) : null;
-    } catch (e) { return null; }
+  function rawSet(k, v) {
+    if (ls) { try { ls.setItem(k, JSON.stringify(v)); return; } catch (e) {} }
+    mem[k] = v;
+  }
+  function rawGet(k) {
+    if (ls) { try { const r = ls.getItem(k); return r ? JSON.parse(r) : null; } catch (e) { return null; } }
+    return (k in mem) ? mem[k] : null;
+  }
+  function rawDel(k) {
+    if (ls) { try { ls.removeItem(k); } catch (e) {} }
+    delete mem[k];
   }
 
   function fullKey(key) { return CACHE_PREFIX + cacheUserKey() + '|' + key; }
 
   window.Cache = {
     store: {
-      set: function (key, data) { lsSet(fullKey(key), { t: Date.now(), d: data }); },
-      get: function (key) {
-        const r = lsGet(fullKey(key));
+      /* сохранить данные под ключом (данные — без обёртки) */
+      set: function (key, data) { rawSet(fullKey(key), { t: Date.now(), d: data }); },
+      /* данные любой свежести — для схемы «показал из кэша, обновил в фоне» */
+      peek: function (key) {
+        const r = rawGet(fullKey(key));
+        return r ? r.d : null;
+      },
+      /* данные только если запись моложе TTL */
+      fresh: function (key) {
+        const r = rawGet(fullKey(key));
         if (!r) return null;
         if (Date.now() - r.t > CACHE_TTL) return null;
         return r.d;
       },
-      peek: function (key) {
-        const r = lsGet(fullKey(key));
-        return r ? r.d : null;
-      },
-      remove: function (key) { try { localStorage.removeItem(fullKey(key)); } catch (e) {} }
+      /* совместимость со старым именем */
+      get: function (key) { return Cache.store.fresh(key); },
+      remove: function (key) { rawDel(fullKey(key)); }
     }
   };
 
+  /* Глобальные хелперы прежнего формата ({v, t}) — на случай, если их
+     зовут другие скрипты. Страницы используют Cache.store напрямую. */
   window.cacheGet = function (key) {
-    const r = lsGet(fullKey(key));
+    const r = rawGet(fullKey(key));
     return r ? { v: r.d, t: r.t } : null;
   };
-  window.cacheSet = function (key, data) { lsSet(fullKey(key), { t: Date.now(), d: data }); };
-  window.cacheDel = function (key) { try { localStorage.removeItem(fullKey(key)); } catch (e) {} };
-  window.cacheRemove = window.cacheDel;
-  window.cacheIsFresh = function (entry) {
-    return !!(entry && entry.t && (Date.now() - entry.t < CACHE_TTL));
-  };
-  window.cacheClear = function () {
-    try {
-      const p = CACHE_PREFIX + cacheUserKey() + '|';
-      const kill = [];
-      for (let i = 0; i < localStorage.length; i++) {
-        const k = localStorage.key(i);
-        if (k && k.indexOf(p) === 0) kill.push(k);
-      }
-      kill.forEach(function (k) { localStorage.removeItem(k); });
-    } catch (e) {}
-  };
+  window.cacheSet = function (key, data) { Cache.store.set(key, data); };
+  window.cacheDel = function (key) { Cache.store.remove(key); };
+  window.cacheIsFresh = function (key) { return !!Cache.store.fresh(key); };
 
-  /* ===== Заставка «стакан сока» ===== */
+  /* ===== Заставка «стакан сока» + индикатор ===== */
 
   const CSS = '' +
     '#dolzhok-splash{position:fixed;left:0;top:0;right:0;bottom:0;z-index:9999;' +
@@ -107,22 +110,19 @@
       'background:#4caf50;color:#fff;cursor:pointer}' +
     '.dz-shake{animation:dz-shake .5s linear infinite}' +
     '@keyframes dz-shake{0%,100%{transform:translateX(0)}25%{transform:translateX(-1.5px)}75%{transform:translateX(1.5px)}}' +
-    '#dolzhok-pill{position:fixed;bottom:12px;right:12px;z-index:9990;display:none;align-items:center;' +
+    '#dolzhok-pill{position:fixed;top:10px;right:10px;z-index:9990;display:none;align-items:center;' +
       'gap:6px;background:rgba(255,255,255,.92);border:1px solid #d8c9a8;border-radius:14px;' +
       'padding:4px 10px;font-size:12px;color:#7a6543;box-shadow:0 2px 6px rgba(0,0,0,.08)}' +
     '#dolzhok-pill .dz-spin{width:10px;height:10px;border:2px solid #c9b78f;border-top-color:#4caf50;' +
       'border-radius:50%;animation:dz-rot .8s linear infinite}' +
     '@keyframes dz-rot{to{transform:rotate(360deg)}}';
 
-  /* заставка — только на входной странице приложения */
-  function isEntryPage() {
-    try {
-      const p = (location.pathname.split('/').pop() || '').toLowerCase();
-      return p === '' || p === 'index.html';
-    } catch (e) { return false; }
+  function dzMarkBooted() {
+    try { if (window.sessionStorage) window.sessionStorage.setItem('dolzhok:booted', String(Date.now())); } catch (e) {}
   }
-
-  const PILL_DELAY = 500; /* показывать «Обновляю…» лишь если запрос висит дольше */
+  function dzWasBooted() {
+    try { return !!(window.sessionStorage && window.sessionStorage.getItem('dolzhok:booted')); } catch (e) { return false; }
+  }
 
   const loader = {
     active: false,
@@ -131,8 +131,6 @@
     expected: 0,
     inflight: 0,
     flightStart: 0,
-    pendingSince: 0,
-    startedAt: 0,
     el: null,
     juice: null,
     cap: null,
@@ -141,21 +139,24 @@
     pill: null,
 
     init: function () {
+      const booted = dzWasBooted();
+
+      /* стили и мини-индикатор нужны на ЛЮБОМ старте — раньше они
+         создавались только вместе с заставкой, и на тёплом старте
+         индикатор оставался голым текстом внизу страницы */
+      const style = document.createElement('style');
+      style.textContent = CSS;
+      document.head.appendChild(style);
+
       this.pill = document.createElement('div');
       this.pill.id = 'dolzhok-pill';
       this.pill.innerHTML = '<span class="dz-spin"></span>Обновляю…';
       document.body.appendChild(this.pill);
 
-      if (!isEntryPage()) return; /* на внутренних экранах заставки нет */
-      /* один раз на сессию вкладки: перезагрузка страницы и возвраты
-         внутри приложения стакан не показывают */
-      let booted = false;
-      try { booted = sessionStorage.getItem('dolzhok:booted') !== null; } catch (e) {}
-      if (booted) return;
+      const self = this;
+      setInterval(function () { self.tick(); }, 300);
 
-      const style = document.createElement('style');
-      style.textContent = CSS;
-      document.head.appendChild(style);
+      if (booted) return; /* тёплый старт сессии — заставки нет */
 
       const ov = document.createElement('div');
       ov.id = 'dolzhok-splash';
@@ -187,16 +188,13 @@
       this.pct = document.getElementById('dz-pct');
       this.glass = document.getElementById('dz-glass');
       this.active = true;
-      this.startedAt = Date.now();
 
-      const self = this;
       document.getElementById('dz-retry').addEventListener('click', function () {
         location.reload();
       });
-
-      setInterval(function () { self.tick(); }, 300);
     },
 
+    /* сок убывает: уровень = 100 - прогресс */
     setLevel: function (pct) {
       if (!this.active || this.failed) return;
       const lvl = Math.max(0, 100 - pct);
@@ -212,10 +210,7 @@
 
     beginCall: function (action) {
       this.inflight++;
-      if (this.inflight === 1) {
-        this.flightStart = Date.now();
-        this.pendingSince = Date.now();
-      }
+      if (this.inflight === 1) this.flightStart = Date.now();
       if (!this.active || this.failed) return;
       const a = String(action || '').toLowerCase();
       if (a && !this['seen_' + a]) {
@@ -228,7 +223,7 @@
 
     endCall: function (ok) {
       this.inflight = Math.max(0, this.inflight - 1);
-      if (this.inflight === 0) { this.flightStart = 0; this.pendingSince = 0; }
+      if (this.inflight === 0) this.flightStart = 0;
       if (!this.active || this.failed) return;
       if (ok) {
         this.done++;
@@ -246,21 +241,18 @@
       return 'Загружаю…';
     },
 
-    /* экран готов — сок допит, заставка растворяется.
-       На тёплом старте даём соку хотя бы секунду: не мигаем. */
+    /* экран готов — сок допит, заставка растворяется */
     finishMain: function () {
       if (!this.active || this.failed) return;
       this.setLevel(100);
-      const elapsed = Date.now() - this.startedAt;
-      const delay = Math.max(650, 1200 - elapsed);
+      dzMarkBooted();
       const ov = this.el, self = this;
       this.active = false;
-      try { sessionStorage.setItem('dolzhok:booted', '1'); } catch (e) {}
       setTimeout(function () {
         ov.classList.add('dz-fade');
         setTimeout(function () { if (ov.parentNode) ov.parentNode.removeChild(ov); }, 500);
         self.el = null;
-      }, delay);
+      }, 650);
     },
 
     fail: function (msg) {
@@ -269,20 +261,21 @@
       document.getElementById('dz-err-txt').textContent =
         'Не удалось загрузить данные' + (msg ? ': ' + msg : '');
       document.getElementById('dz-err').style.display = 'block';
-      if (this.glass) this.glass.classList.remove('dz-shake');
+      this.glass.classList.remove('dz-shake');
     },
 
     tick: function () {
+      /* вздрагивание при долгом запросе */
       if (this.active && !this.failed && this.glass) {
         const stuck = this.inflight > 0 && this.flightStart > 0 &&
           (Date.now() - this.flightStart > 4000);
         if (stuck) this.glass.classList.add('dz-shake');
         else this.glass.classList.remove('dz-shake');
       }
-      /* мини-индикатор: только без заставки и после полусекунды ожидания */
+      /* мини-индикатор: виден, только пока висит запрос дольше полусекунды */
       if (this.pill) {
-        const show = !this.active && this.inflight > 0 && this.pendingSince > 0 &&
-          (Date.now() - this.pendingSince > PILL_DELAY);
+        const show = this.inflight > 0 && this.flightStart > 0 &&
+          (Date.now() - this.flightStart > 500);
         this.pill.style.display = show ? 'flex' : 'none';
       }
     }
@@ -304,24 +297,13 @@
 
   const origApi = window.api;
   const WRITE_RE = /(create|add|del|save|update|set|remove|edit|send|reg|join|upload)/i;
+  let n = 0;
 
   window.api = function (action, params, opts) {
     const isUpload = !!(opts && opts.dataUrl);
     const isRead = !isUpload && !WRITE_RE.test(String(action || ''));
     loader.beginCall(action);
-    let p;
-    try {
-      p = origApi.call(window, action, params, opts);
-    } catch (e) {
-      loader.endCall(false);
-      throw e;
-    }
-    if (!p || typeof p.then !== 'function') {
-      /* старый колбэк-стиль — не ломаем, только считаем */
-      loader.endCall(true);
-      return p;
-    }
-    return p.then(
+    return origApi.call(window, action, params, opts).then(
       function (d) {
         if (isRead && d && typeof d === 'object') {
           Cache.store.set('last:' + action, d);
@@ -338,5 +320,7 @@
       }
     );
   };
+
+  console.log('dolzhok: cache.js v4 — стакан, кэш и индикатор активны');
 
 })();

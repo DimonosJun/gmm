@@ -1,6 +1,7 @@
 'use strict';
 
 /* ===== Должок! — страница встречи ===== */
+console.log('dolzhok: event — cache-first активен');
 const params = new URLSearchParams(location.search);
 const companyId = params.get('companyId');
 const eventId = params.get('id');
@@ -239,7 +240,10 @@ function render() {
       '<div class="row indent">' +
                 '<span class="row-title av-wrap">' + avatarHtml(avFor('participant', pid) || pPhoto(pid), cName(pid), 'md') +
           '<span>' + esc(cName(pid)) +
-            (Number(av.eff[pid].weight) !== 1 ? ' <span class="muted">вес ' + av.eff[pid].weight + '</span>' : '') + '</span>' +
+            (Number(av.eff[pid].weight) !== 1 ? ' <span class="muted">вес ' + av.eff[pid].weight + '</span>' : '') +
+          '</span>' +
+        '</span>' +
+          (Number(av.eff[pid].weight) !== 1 ? ' <span class="muted">вес ' + av.eff[pid].weight + '</span>' : '') +
         '</span>' +
         (editable ? '<button class="icon-btn" data-act="d-edit" data-id="' + esc(pid) + '" title="Редактировать">✎</button>' : '') +
         (editable ? '<button class="icon-btn" data-act="add-one" data-id="' + esc(pid) + '" title="Добавить отдельно">＋</button>' : '') +
@@ -253,8 +257,11 @@ function render() {
         '<div class="row indent">' +
                   '<span class="row-title av-wrap">' + avatarHtml(avFor('participant', pid) || pPhoto(pid), cName(pid), 'md') +
           '<span>' + esc(cName(pid)) +
-            (Number(av.eff[pid].weight) !== 1 ? ' <span class="muted">вес ' + av.eff[pid].weight + '</span>' : '') + '</span>' +
+            (Number(av.eff[pid].weight) !== 1 ? ' <span class="muted">вес ' + av.eff[pid].weight + '</span>' : '') +
+          '</span>' +
         '</span>' +
+            (Number(av.eff[pid].weight) !== 1 ? ' <span class="muted">вес ' + av.eff[pid].weight + '</span>' : '') +
+          '</span>' +
           (editable ? '<button class="icon-btn" data-act="d-edit" data-id="' + esc(pid) + '" title="Редактировать">✎</button>' : '') +
           (editable ? '<button class="icon-btn" data-act="add-one" data-id="' + esc(pid) + '" title="Добавить отдельно">＋</button>' : '') +
         '</div>' +
@@ -314,10 +321,10 @@ async function call(action, params) {
     const d = await api(action, params);
     if (d && d.company) {
       state.ev = d;
-      cacheSet('event:' + eventId, d);
+      Cache.store.set('event:' + eventId, d);
     } else if (d && d.purchases && state.ev) {
       state.ev.purchases = d.purchases;
-      cacheSet('event:' + eventId, state.ev);
+      Cache.store.set('event:' + eventId, state.ev);
     }
     setMsg('');
     return d;
@@ -333,25 +340,26 @@ async function call(action, params) {
 
 async function reload(force) {
   const key = 'event:' + eventId;
-  const entry = cacheGet(key);
+  const cached = (window.Cache && Cache.store) ? Cache.store.peek(key) : null;
   // старый формат кэша (без company/attendees) не применяем
-  if (entry && entry.v && entry.v.company && entry.v.attendees) {
-    state.ev = entry.v;
+  if (cached && cached.company && cached.attendees) {
+    state.ev = cached;
     render();
-    unblock();
+    unblock(); /* встреча видна до ответа сети */
+    setLoading(false);
   }
-  if (!force && entry && entry.v && entry.v.company && entry.v.attendees && cacheIsFresh(entry)) return;
-  if (!entry) setLoading(true);
+  if (!force && cached && cached.company && cached.attendees && Cache.store.fresh(key)) return;
+  setLoading(true);
   try {
     const d = await api('getEvent', { eventId: eventId, companyId: companyId });
     state.ev = d;
-    cacheSet(key, d);
+    Cache.store.set(key, d);
     setMsg('');
   } catch (e) {
-    if (entry) setMsg('Нет связи — показаны сохранённые данные');
+    if (cached && cached.company && cached.attendees) setMsg('Нет связи — показаны сохранённые данные');
     else setMsg('Ошибка: ' + e.message, true);
   } finally {
-    if (!entry) setLoading(false);
+    setLoading(false);
     unblock();
     render();
   }
@@ -400,7 +408,7 @@ document.body.addEventListener('click', async function (e) {
       from: el.getAttribute('data-from'), to: el.getAttribute('data-to'),
       paid: e.target.checked ? 'да' : '', sig: state.ev.paidSig
     }).then(function (d) {
-      if (d && d.company) { state.ev = d; cacheSet('event:' + eventId, d); }
+      if (d && d.company) { state.ev = d; Cache.store.set('event:' + eventId, d); }
       setMsg('');
     }).catch(function (err) {
       setMsg('Ошибка: ' + err.message, true);
@@ -582,7 +590,7 @@ document.body.addEventListener('click', async function (e) {
     if (!name) { setMsg('Название не может быть пустым', true); return; }
     state.editName = false;
     await call('updateEvent', { eventId: eventId, companyId: companyId, name: name });
-    cacheDel('company:' + companyId);
+    Cache.store.remove('company:' + companyId);
     return;
   }
   if (act === 'en-cancel') { state.editName = false; render(); return; }
@@ -642,8 +650,8 @@ $('delete-event').addEventListener('click', async function () {
   setLoading(true);
   try {
     await api('deleteEvent', { eventId: eventId, companyId: companyId });
-    cacheDel('event:' + eventId);
-    cacheDel('company:' + companyId);
+    Cache.store.remove('event:' + eventId);
+    Cache.store.remove('company:' + companyId);
     location.href = './company.html?id=' + encodeURIComponent(companyId);
   } catch (e) {
     setMsg('Ошибка: ' + e.message, true);
@@ -664,7 +672,7 @@ $('freeze-btn').addEventListener('click', async function () {
     state.editA = null; state.editD = null; state.editName = false;
     state.payerPick = null; state.merge = null; state.puEdit = null;
     await call('setEventFreeze', { eventId: eventId, companyId: companyId, frozen: true });
-    cacheDel('company:' + companyId);
+    Cache.store.remove('company:' + companyId);
   }
 });
 

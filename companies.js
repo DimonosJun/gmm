@@ -1,5 +1,5 @@
-/* companies.js v22: перед созданием компании дожидаемся профиля ВК,
-   если имя ещё не пришло из кэша или моста */
+/* companies.js: cache-first — кэш на экран мгновенно, сеть обновляет в фоне */
+console.log('dolzhok: companies — cache-first активен');
 let ready = false;
 const state = { companies: [] };
 
@@ -83,7 +83,7 @@ async function createCompany() {
     setMsg('');
     if (d && d.companies) {
       state.companies = d.companies;
-      cacheSet('companies', state.companies);
+      Cache.store.set('companies', state.companies);
     }
     if (d && d.id) {
       location.href = './company.html?id=' + encodeURIComponent(d.id);
@@ -98,24 +98,27 @@ async function createCompany() {
   }
 }
 
-// кэш рисуем мгновенно, а после — всегда перепроверяем по сети (stale-while-revalidate)
+// кэш рисуем мгновенно и СРАЗУ снимаем загрузочный экран,
+// сеть лишь тихо обновляет данные (stale-while-revalidate)
 async function loadCompanies() {
-  const entry = cacheGet('companies');
-  if (entry) {
-    state.companies = entry.v || [];
+  const cached = (window.Cache && Cache.store) ? Cache.store.peek('companies') : null;
+  if (cached && cached.length) {
+    state.companies = cached;
     renderCompanies();
+    setLoading(false);
+    unblock(); /* главный экран виден до ответа сети */
   }
-  if (!entry) setLoading(true);
+  setLoading(true);
   try {
     const d = await api('getCompanies');
     state.companies = d.companies || [];
-    cacheSet('companies', state.companies);
+    Cache.store.set('companies', state.companies);
     setMsg('');
   } catch (e) {
-    if (entry) setMsg('Нет связи — показаны сохранённые данные');
+    if (cached && cached.length) setMsg('Нет связи — показаны сохранённые данные');
     else setMsg('Ошибка: ' + e.message, true);
   } finally {
-    if (!entry) setLoading(false);
+    setLoading(false);
     unblock();
     renderCompanies();
   }
