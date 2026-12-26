@@ -1,5 +1,5 @@
 'use strict';
-/* Dolzhok — страница компании, cache-first v34 */
+/* Dolzhok — страница компании, cache-first v36: панели закрываются сразу, сохранения в фоне */
 
 /* ===== Должок! — страница компании ===== */
 const companyId = new URLSearchParams(location.search).get('id');
@@ -82,17 +82,17 @@ async function reload(force) {
 }
 
 async function mutate(action, params, optimistic) {
-  if (optimistic) { optimistic(); renderCompany(); }
-  setLoading(true);
+  if (optimistic) optimistic();
+  // правка сразу в кэше и на экране; сервер подтвердит в фоне
+  try { cacheSet('company:' + companyId, state.company); } catch (err) {}
+  renderCompany();
   try {
     const d = await api(action, params);
     applyCompany(d);
     setMsg('');
   } catch (e) {
-    setMsg('Ошибка: ' + e.message, true);
+    setMsg('Не сохранилось: ' + e.message, true);
     await reload(true);
-  } finally {
-    setLoading(false);
   }
 }
 
@@ -104,9 +104,13 @@ document.body.addEventListener('click', async function (e) {
   const fid = el.getAttribute('data-fid');
 
   if (act === 'c-av') {
+    state.editName = false;
+    renderCompany();
     pickAndUpload('company', companyId);
     return;
   } else if (act === 'p-av') {
+    state.editP = null;
+    renderCompany();
     pickAndUpload('participant', id);
     return;
   }
@@ -196,6 +200,7 @@ document.body.addEventListener('click', async function (e) {
       renderCompany();
       return;
     }
+    state.editP = null;
     await mutate('updateParticipant', {
       companyId: companyId, participantId: id, name: name, weight: weight, familyId: target
     }, () => {
@@ -213,7 +218,6 @@ document.body.addEventListener('click', async function (e) {
         }
       });
     });
-    state.editP = null;
   } else if (act === 'ep-cancel') {
     state.editP = null;
     renderCompany();
@@ -226,11 +230,11 @@ document.body.addEventListener('click', async function (e) {
     const name = $('fe-name').value.trim();
     if (!name) { setMsg('Введите название семьи', true); return; }
     const payer = $('fe-payer').value;
+    state.editF = null;
     await mutate('renameFamily', { companyId: companyId, familyId: fid, name: name, payerId: payer }, () => {
       const f = state.company.families.find(x => x.id === fid);
       if (f) { f.name = name; f.payerId = payer; }
     });
-    state.editF = null;
   } else if (act === 'fe-cancel') {
     state.editF = null;
     renderCompany();

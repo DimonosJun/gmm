@@ -1,7 +1,7 @@
 'use strict';
 
 /* ===== Должок! — страница встречи ===== */
-console.log('dolzhok: event — cache-first активен');
+console.log('dolzhok: event — cache-first активен (v37), сохранения в фоне');
 const params = new URLSearchParams(location.search);
 const companyId = params.get('companyId');
 const eventId = params.get('id');
@@ -14,9 +14,7 @@ function pickEventAvatar() {
   inp.onchange = function () {
     const f = inp.files && inp.files[0];
     if (!f) return;
-    setLoading(true);
     uploadAvatar('event', eventId, f, companyId, function () {
-      setLoading(false);
       render();
     });
   };
@@ -316,7 +314,6 @@ function render() {
 }
 
 async function call(action, params) {
-  setLoading(true);
   try {
     const d = await api(action, params);
     if (d && d.company) {
@@ -333,7 +330,6 @@ async function call(action, params) {
     await reload(true); // откат оптимистичных правок к честному состоянию
     return null;
   } finally {
-    setLoading(false);
     render();
   }
 }
@@ -405,7 +401,6 @@ document.body.addEventListener('click', async function (e) {
     state.ev.paid[k] = e.target.checked;
     renderCalc();
     // вызываем без оптимистичного render — уже отрисовали выше
-    setLoading(true);
     api('setTransferPaid', {
       eventId: eventId, companyId: companyId,
       from: el.getAttribute('data-from'), to: el.getAttribute('data-to'),
@@ -415,7 +410,7 @@ document.body.addEventListener('click', async function (e) {
       setMsg('');
     }).catch(function (err) {
       setMsg('Ошибка: ' + err.message, true);
-    }).finally(function () { setLoading(false); });
+    });
     return;
   }
 
@@ -486,12 +481,19 @@ document.body.addEventListener('click', async function (e) {
   }
   if (act === 'dv-save') {
     const familyId = $('dv-family').value;
-    await call('rememberKnown', {
-      eventId: eventId, companyId: companyId, participantId: id,
-      name: cName(id), familyId: familyId, familyName: famName(familyId),
-      weight: $('dv-weight').value
+    const weight = $('dv-weight').value;
+    // мгновенно: правка на экране, сервер подтвердит в фоне
+    state.ev.known = (state.ev.known || []).filter(k => k.participantId !== id);
+    if (familyId) state.ev.known.push({
+      participantId: id, familyId: familyId, familyName: famName(familyId),
+      weight: Number(weight) || 1, active: false
     });
     state.editD = null;
+    render();
+    call('rememberKnown', {
+      eventId: eventId, companyId: companyId, participantId: id,
+      name: cName(id), familyId: familyId, familyName: famName(familyId), weight: weight
+    });
     return;
   }
   if (act === 'dv-cancel') { state.editD = null; render(); return; }
@@ -499,17 +501,22 @@ document.body.addEventListener('click', async function (e) {
   if (act === 'm-in') {
     const m = state.merge;
     if (!m) return;
+    const a = state.ev.attendees.find(x => x.epId === ep);
+    if (a) { a.familyId = m.fid; a.familyName = m.fname; }
     m.overlaps = m.overlaps.filter(x => x.epId !== ep);
-    await call('updateEventParticipant', {
+    if (!m.overlaps.length) state.merge = null;
+    render();
+    call('updateEventParticipant', {
       eventId: eventId, companyId: companyId, epId: ep,
       familyId: m.fid, familyName: m.fname
     });
-    const items = m.overlaps.length ? null : m.items;
-    if (!m.overlaps.length) state.merge = null;
-    render();
-    if (items && items.length) {
-      optimisticAdd(items);
-      call('addEventMembers', { eventId: eventId, companyId: companyId, items: JSON.stringify(items) });
+    if (!m.overlaps.length && m.items && m.items.length) {
+      const present = state.ev.attendees.map(x => x.participantId);
+      const rest = m.items.filter(it => present.indexOf(it.participantId) === -1);
+      if (rest.length) {
+        optimisticAdd(rest);
+        call('addEventMembers', { eventId: eventId, companyId: companyId, items: JSON.stringify(rest) });
+      }
     }
     return;
   }
@@ -517,12 +524,15 @@ document.body.addEventListener('click', async function (e) {
     const m = state.merge;
     if (!m) return;
     m.overlaps = m.overlaps.filter(x => x.epId !== ep);
-    const items = m.overlaps.length ? null : m.items;
     if (!m.overlaps.length) state.merge = null;
     render();
-    if (items && items.length) {
-      optimisticAdd(items);
-      call('addEventMembers', { eventId: eventId, companyId: companyId, items: JSON.stringify(items) });
+    if (!m.overlaps.length && m.items && m.items.length) {
+      const present = state.ev.attendees.map(x => x.participantId);
+      const rest = m.items.filter(it => present.indexOf(it.participantId) === -1);
+      if (rest.length) {
+        optimisticAdd(rest);
+        call('addEventMembers', { eventId: eventId, companyId: companyId, items: JSON.stringify(rest) });
+      }
     }
     return;
   }
@@ -531,7 +541,13 @@ document.body.addEventListener('click', async function (e) {
     const pk = state.payerPick;
     if (!pk) return;
     state.payerPick = null;
-    await call('deleteEventParticipant', { eventId: eventId, companyId: companyId, epId: pk.removedEpId, payerEpId: ep });
+    // мгновенно: убираем ушедшего, корону — выбранному
+    state.ev.attendees = state.ev.attendees.filter(x => x.epId !== pk.removedEpId);
+    state.ev.attendees.forEach(x => {
+      if (String(x.familyId) === String(pk.familyId)) x.isPayer = (x.epId === ep);
+    });
+    render();
+    call('deleteEventParticipant', { eventId: eventId, companyId: companyId, epId: pk.removedEpId, payerEpId: ep });
     return;
   }
   if (act === 'pick-cancel') { state.payerPick = null; render(); return; }
@@ -551,7 +567,9 @@ document.body.addEventListener('click', async function (e) {
         return;
       }
     }
-    await call('deleteEventParticipant', { eventId: eventId, companyId: companyId, epId: ep });
+    state.ev.attendees = state.ev.attendees.filter(x => x.epId !== ep);
+    render();
+    call('deleteEventParticipant', { eventId: eventId, companyId: companyId, epId: ep });
     return;
   }
 
@@ -575,25 +593,39 @@ document.body.addEventListener('click', async function (e) {
     const name = $('ev-name').value.trim();
     if (!name) { setMsg('Имя не может быть пустым', true); return; }
     const familyId = $('ev-family').value;
-    await call('updateEventParticipant', {
+    const weight = $('ev-weight').value;
+    const a = state.ev.attendees.find(x => x.epId === ep);
+    if (a) { a.name = name; a.weight = Number(weight) || 1; a.familyId = familyId; a.familyName = famName(familyId); }
+    state.editA = null;
+    render();
+    call('updateEventParticipant', {
       eventId: eventId, companyId: companyId, epId: ep,
-      name: name, weight: $('ev-weight').value,
+      name: name, weight: weight,
       familyId: familyId, familyName: famName(familyId)
     });
-    state.editA = null;
     return;
   }
   if (act === 'ev-cancel') { state.editA = null; render(); return; }
   if (act === 'a-payer') {
-    await call('setEventPayer', { eventId: eventId, companyId: companyId, epId: ep });
+    const a = state.ev.attendees.find(x => x.epId === ep);
+    if (a && a.familyId) {
+      state.ev.attendees.forEach(x => {
+        if (String(x.familyId) === String(a.familyId)) x.isPayer = (x.epId === ep);
+      });
+    }
+    render();
+    call('setEventPayer', { eventId: eventId, companyId: companyId, epId: ep });
     return;
   }
   if (act === 'en-save') {
     const name = $('en-name').value.trim();
     if (!name) { setMsg('Название не может быть пустым', true); return; }
     state.editName = false;
-    await call('updateEvent', { eventId: eventId, companyId: companyId, name: name });
-    Cache.store.remove('company:' + companyId);
+    state.ev.name = name;
+    render();
+    call('updateEvent', { eventId: eventId, companyId: companyId, name: name }).then(function () {
+      Cache.store.remove('company:' + companyId);
+    });
     return;
   }
   if (act === 'en-cancel') { state.editName = false; render(); return; }
@@ -614,8 +646,10 @@ document.body.addEventListener('click', async function (e) {
   if (act === 'pu-cancel') { state.puEdit = null; render(); return; }
   if (act === 'pu-del') {
     if (!confirm('Удалить покупку?')) return;
-    await call('deletePurchase', { eventId: eventId, companyId: companyId, purchaseId: id });
-    if (state.puEdit === id) state.puEdit = null;
+    state.puEdit = null;
+    state.ev.purchases = (state.ev.purchases || []).filter(p => p.id !== id);
+    render();
+    call('deletePurchase', { eventId: eventId, companyId: companyId, purchaseId: id });
     return;
   }
   if (act === 'pu-save') {
@@ -633,9 +667,22 @@ document.body.addEventListener('click', async function (e) {
       notAte: JSON.stringify(notAte)
     };
     const pid = el.getAttribute('data-id');
-    if (pid === 'new') await call('addPurchase', puParams);
-    else { puParams.purchaseId = pid; await call('updatePurchase', puParams); }
+    // мгновенно: покупка на экране, сервер подтвердит в фоне
+    if (pid === 'new') {
+      (state.ev.purchases = state.ev.purchases || []).push({
+        id: 'tmp' + Math.random().toString(36).slice(2),
+        buyerId: buyerId, buyerName: buyerName,
+        amount: amount, note: puParams.note, notAte: notAte
+      });
+      call('addPurchase', puParams);
+    } else {
+      puParams.purchaseId = pid;
+      const cur = (state.ev.purchases || []).find(p => p.id === pid);
+      if (cur) { cur.buyerId = buyerId; cur.buyerName = buyerName; cur.amount = amount; cur.note = puParams.note; cur.notAte = notAte; }
+      call('updatePurchase', puParams);
+    }
     state.puEdit = null;
+    render();
     return;
   }
 });
@@ -669,12 +716,16 @@ $('refresh-avail').addEventListener('click', async function () {
 $('freeze-btn').addEventListener('click', async function () {
   if (!state.ev) return;
   if (state.ev.frozen) {
-    await call('setEventFreeze', { eventId: eventId, companyId: companyId, frozen: false });
+    state.ev.frozen = false;
+    render();
+    call('setEventFreeze', { eventId: eventId, companyId: companyId, frozen: false });
   } else {
     if (!confirm('Зафиксировать состав и покупки? Правки будут недоступны, пока не отожмёте снежинку.')) return;
     state.editA = null; state.editD = null; state.editName = false;
     state.payerPick = null; state.merge = null; state.puEdit = null;
-    await call('setEventFreeze', { eventId: eventId, companyId: companyId, frozen: true });
+    state.ev.frozen = true;
+    render();
+    call('setEventFreeze', { eventId: eventId, companyId: companyId, frozen: true });
     Cache.store.remove('company:' + companyId);
   }
 });
