@@ -5,18 +5,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Посиделки — компании</title>
 <link rel="stylesheet" href="./style.css?v=23">
-  <style>
-    #boot{position:fixed;inset:0;z-index:999;background:#f2f6ee;
-      display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;}
-    #boot .boot-title{font-size:24px;font-weight:700;color:#2c3a2f;}
-    #boot .boot-barwrap{width:min(260px,70vw);height:10px;border-radius:6px;background:#dfe8d8;overflow:hidden;}
-    #boot #boot-bar{height:100%;width:0%;background:linear-gradient(90deg,#5a9e6f,#7a9a6d);
-      border-radius:6px;transition:width .1s linear;}
-    #boot #boot-pct{font-size:13px;color:#7a8a7c;}
-  </style>
 </head>
 <body>
   <div id="msg" class="msg"></div>
+  <!-- Главный экран: загрузочного экрана нет, #main виден всегда —
+       пустая страница после заставки невозможна в принципе. -->
   <div id="main">
     <div class="card">
       <div class="hrow">
@@ -39,10 +32,10 @@
   <script src="cache.js?v=9"></script>
   <script src="vk-auth.js?v=2"></script>
   <script src="photos.js?v=2"></script>
-  <script src="ui.js?v=19"></script>
-  <script src="avatars.js?v=12"></script>
+  <script src="ui.js?v=20"></script>
+  <script src="avatars.js?v=11"></script>
   <script src="instructions.js?v=3"></script>
   <script src="help.js?v=7"></script>
-  <script src="companies.js?v=38"></script>
+  <script src="companies.js?v=39"></script>
 </body>
 </html>

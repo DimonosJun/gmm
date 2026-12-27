@@ -1,14 +1,11 @@
 'use strict';
 
-/* companies.js (v34): главный экран на companies.html.
-   Стакан (заставка с прогрессом) живёт здесь и показывается только при
-   свежем входе в приложение. Решают document.referrer и тип навигации —
-   никаких флагов в хранилищах:
-   - пришёл с company.html / event.html / index.html — стакан не нужен;
-   - возврат «назад» (навигация back_forward) — тоже нет;
-   - ?force=1 (кнопка обновления) — стакан уже был на index.html, здесь нет;
-   - иначе это свежий запуск — показываем стакан и грузим данные по сети. */
-console.log('dolzhok: companies v38 — прогресс при свежем входе и обновлении');
+/* companies.js (v39): главный экран на companies.html.
+   Прогресс-бар живёт здесь и показывается при свежем запуске и при
+   обновлении (?force=1 от кнопки ↻). Возврат с company/event и навигация
+   «назад» прогресс не показывают. Решают referrer, тип навигации и адрес —
+   никаких флагов в хранилищах. */
+console.log('dolzhok: companies v39 — прогресс при запуске и обновлении');
 let ready = false;
 let splashPending = false;
 const state = { companies: [] };
@@ -123,7 +120,13 @@ async function createCompany() {
   }
 }
 
-/* --- Решение о показе стакана: по referrer и типу навигации --- */
+/* --- Решение о показе прогресса: по referrer, типу навигации и force ---
+   - ?force=1 (кнопка обновления) — прогресс обязателен, кэш пропускается;
+   - referrer company/event — возврат с внутреннего экрана, прогресса нет;
+   - навигация «назад» или перезагрузка — прогресса нет;
+   - index.html в списке «внутренних» НЕТ: при запуске ВК может вести
+     на index.html, и после его редиректа referrer будет index.html —
+     это как раз свежий запуск, прогресс нужен. */
 function decideSplash() {
   let ref = '';
   try { ref = String(document.referrer || ''); } catch (e) {}
@@ -132,13 +135,13 @@ function decideSplash() {
     const nav = (window.performance && performance.getEntriesByType) ? performance.getEntriesByType('navigation') : null;
     if (nav && nav[0] && nav[0].type) navType = nav[0].type;
   } catch (e) {}
-  const fromScreens = /company\.html|event\.html|index\.html/i.test(ref);
+  const fromScreens = /company\.html|event\.html/i.test(ref);
   let force = false;
   try { force = /[?&]force=1/.test(location.search); } catch (e) {}
-  /* inapp=1 в адресе = пришли по внутренней ссылке (возврат из компании/встречи),
-  прогресс не нужен */
-  const marked = /[?&](inapp|back)=1/.test(location.search);
-  return !force && !marked && !fromScreens && navType !== 'back_forward' && navType !== 'reload';
+  if (force) return true;
+  if (fromScreens) return false;
+  if (navType === 'back_forward' || navType === 'reload') return false;
+  return true;
 }
 
 /* --- Стакан: анимация 0 → 90%, на приходе данных — рывок до 100% и открытие --- */

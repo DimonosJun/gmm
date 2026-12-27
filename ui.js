@@ -1,6 +1,6 @@
 'use strict';
 
-/* ===== Должок! — общий интерфейс: шапка, сообщения, кэш, стили (v13) ===== */
+/* ===== Должок! — общий интерфейс: шапка, сообщения, кэш, стили (v15) ===== */
 /* ---------- 6. Мелкая обвязка, которой пользуются все экраны ---------- */
 window.$ = window.$ || function (id) { return document.getElementById(id); };
 function esc(s) {
@@ -85,18 +85,9 @@ window.markSplashShown = markSplashShown;
    показанной заставке). Принудительное обновление (кнопка ↻) отменяет
    «один раз»: boot остаётся видимым, стакан показывается снова. */
 window.hideBootIfSplashShown = function () {
-  let force = false;
-  try { force = sessionStorage.getItem(SPLASH_FORCE_KEY) === '1'; } catch (e) {}
-  if (!force) force = _lsGet(SPLASH_FORCE_KEY) === '1';
-  if (force) {
-    try { sessionStorage.removeItem(SPLASH_FORCE_KEY); } catch (e) {}
-    _lsSet(SPLASH_FORCE_KEY, '0');
-    return false; /* стакан показывается принудительно */
-  }
-  if (!splashAlreadyShown()) return false;
-  const b = document.getElementById('boot');
-  if (b) b.style.display = 'none';
-  return true;
+  /* заставка теперь живёт на index.html и companies.html и управляется
+     их собственными скриптами — здесь делать ничего не нужно */
+  return false;
 };
 
 /* Свежий флаг принудительного обновления (живёт 10 секунд).
@@ -112,11 +103,8 @@ window.isForceRefresh = function () {
 
 /* Внутренние ссылки помечаем ?inapp=1 в момент клика: метка оседает
    в истории, и возврат «назад» попадает на уже отмеченный адрес. */
-/* Внутренние ссылки помечаем ?inapp=1 в момент клика; ссылки на заставку
-   (index.html) переводим сразу на companies.html — иначе из компании
-   получится заход на заставку и лишний прогресс-бар. Перехватчик работает
-   на всех страницах и не отключается, если в адресе уже есть inapp=1. */
 function wireInappLinks() {
+  if (urlHasInapp()) return;
   document.addEventListener('click', function (ev) {
     try {
       const t = ev.target;
@@ -125,17 +113,31 @@ function wireInappLinks() {
       let href = a.getAttribute('href') || '';
       if (!href || href.charAt(0) === '#' || /^https?:/i.test(href)) return;
       if (href.indexOf('.html') < 0) return;
-      /* возврат на главный список в обход заставки (кроме обновления ?force=1) */
-      if (/index\.html/i.test(href) && href.indexOf('force=1') < 0) {
-        href = href.replace(/index\.html/i, 'companies.html');
-      }
-      if (href.indexOf('inapp=1') < 0) {
-        href += (href.indexOf('?') >= 0 ? '&' : '?') + 'inapp=1';
-        a.setAttribute('href', href);
-      }
+      if (href.indexOf('inapp=1') >= 0) return;
+      a.setAttribute('href', href + (href.indexOf('?') >= 0 ? '&' : '?') + 'inapp=1');
     } catch (e) {}
   }, true);
 }
+
+
+/* Ссылки на index.html из внутренних экранов ведут сразу на список компаний:
+   заставка нужна только при запуске и при обновлении (?force=1). */
+function wireIndexRedirect() {
+  document.addEventListener('click', function (ev) {
+    try {
+      const t = ev.target;
+      const a = t && t.closest ? t.closest('a[href]') : null;
+      if (!a) return;
+      const href = a.getAttribute('href') || '';
+      if (href.indexOf('index.html') < 0) return;
+      if (href.indexOf('force=1') >= 0) return;
+      ev.preventDefault();
+      const q = href.split('?')[1] || '';
+      location.href = 'companies.html' + (q ? '?' + q : '');
+    } catch (e) {}
+  }, true);
+}
+
 /* ---------- Раскрывашки: значения по умолчанию ---------- */
 /* company.html: раскрыт «Встречи», закрыты «Участники» и «Семьи».
    event.html: раскрыт «Расчёт», остальные закрыты. Применяется один раз
@@ -211,15 +213,11 @@ window.__mePhotoFail = function (img) {
 /* Кнопка ↻ в шапке: показывает стакан и перезагружает страницу —
    данные тянутся с сервера заново, минуя свежий кэш. */
 function forceRefresh() {
-  try { sessionStorage.setItem(SPLASH_FORCE_KEY, '1'); } catch (e) {}
-  _lsSet(SPLASH_FORCE_KEY, '1');
   try { sessionStorage.setItem(REFRESH_KEY, String(Date.now())); } catch (e) {}
   _lsSet(REFRESH_KEY, String(Date.now()));
-  /* путь на страницу-заставку: она покажет стакан и вернёт нас на текущий
-     экран с ?force=1 — принудительное обновление идёт через адрес,
-     а не через хранилища */
-  const back = (location.pathname.split('/').pop() || 'companies.html') + String(location.search || '');
-  location.href = './index.html?force=1&back=' + encodeURIComponent(back);
+  /* обновление идёт сразу на список: прогресс покажет companies.js,
+     заезд на заставку не нужен */
+  location.href = './companies.html?force=1';
 }
 
 function buildHeader() {
@@ -324,6 +322,7 @@ async function initPage() {
   injectStyles();
   buildHeader();
   wireInappLinks();
+  wireIndexRedirect();
   applyBlockDefaults();
   fetchProfile(); // имя и фото приходят фоном, но страницы умеют дожидаться (whenProfileReady)
   /* раскрышки могут появиться позже (страница дорисовывается) — дотягиваемся */
@@ -341,4 +340,4 @@ window.initialsFor = initialsFor;
 window.updateHeaderAvatar = updateHeaderAvatar;
 window.initPage = initPage;
 window.applyBlockDefaults = applyBlockDefaults;
-console.log('dolzhok ui v19: загружен — перехват активен всегда');
+console.log('dolzhok ui v20: загружен');

@@ -5,82 +5,17 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Посиделки</title>
 </head>
-<body style="margin:0;min-height:100vh;background:linear-gradient(160deg,#f2f7ec,#dcead2);display:flex;align-items:center;justify-content:center;">
-  <!-- Заставка: крутится до фактической загрузки списка (минимум MIN_MS),
-       затем уходит на companies.html. Со стрелки «назад» на заставку
-       попасть нельзя: перехватчик в ui.js переводит такие ссылки в список. -->
-  <div style="display:flex;flex-direction:column;align-items:center;gap:16px;padding:24px;">
-    <div style="font-size:24px;font-weight:700;color:#3f7a4f;">Должок! ☝️</div>
-    <div style="width:190px;height:6px;border-radius:3px;background:#d7e4cb;overflow:hidden;">
-      <div id="fill" style="width:0%;height:100%;border-radius:3px;background:linear-gradient(90deg,#5a9e6f,#7a9a6d);transition:width .25s ease;"></div>
-    </div>
-    <div id="pct" style="font-size:13px;color:#5c6e5f;">0%</div>
-  </div>
-
-  <script src="core.js?v=9"></script>
-  <script src="cache.js?v=9"></script>
-  <script src="vk-auth.js?v=2"></script>
-  <script>
-  (function () {
-    var MIN_MS = 2500;   /* минимальное время показа заставки */
-    var MAX_MS = 10000;  /* страховка, если сеть молчит */
-    var t0 = Date.now(), done = false, pct = 0;
-    var fill = document.getElementById('fill');
-    var pctEl = document.getElementById('pct');
-
-    function setPct(p) {
-      pct = p;
-      if (fill) fill.style.width = Math.round(p) + '%';
-      if (pctEl) pctEl.textContent = Math.round(p) + '%';
-    }
-    /* плавный ход 0 -> 90% пока идут данные; до 100% — по факту ответа */
-    var tick = setInterval(function () {
-      if (!done && pct < 90) setPct(pct + Math.max(0.4, (90 - pct) / 60));
-    }, 100);
-
-    function finish() {
-      if (done) return;
-      done = true;
-      clearInterval(tick);
-      setPct(100);
-      /* анимация видна минимум MIN_MS и доигрывает до 100% */
-      var wait = Math.max(0, MIN_MS - (Date.now() - t0)) + 300;
-      setTimeout(go, wait);
-    }
-    function go() {
-      if (go.__done) return;
-      go.__done = true;
-      try {
-        var sp = new URLSearchParams(location.search);
-        var force = sp.get('force') === '1';
-        var back = sp.get('back') || 'companies.html';
-        sp.delete('back');
-        sp.delete('force');
-        /* помечаем адрес, чтобы companies.html не показал второй прогресс */
-        if (!sp.get('inapp')) sp.set('inapp', '1');
-        if (force && back.indexOf('force=1') < 0) {
-          back += (back.indexOf('?') >= 0 ? '&' : '?') + 'force=1';
-        }
-        var qs = sp.toString();
-        location.replace(back + (qs ? (back.indexOf('?') >= 0 ? '&' : '?') + qs : ''));
-      } catch (e) {
-        location.replace('companies.html');
-      }
-    }
-
-    /* тянем список, пока крутится стакан: к переходу он уже в кэше */
-    try {
-      if (typeof api === 'function') {
-        Promise.resolve(api('getCompanies')).then(function (d) {
-          try { if (d && d.companies && window.Cache && Cache.store) Cache.store.set('companies', d.companies); } catch (e) {}
-          finish();
-        }).catch(function () { finish(); });
-      } else {
-        finish(); /* авторизация не готова — просто отыгрываем анимацию */
-      }
-    } catch (e) { finish(); }
-    setTimeout(finish, MAX_MS);
-  })();
-  </script>
+<body>
+<script>
+  /* index.html — только вход: мгновенный редирект на список.
+     Прогресс при запуске и обновлении показывает companies.js,
+     заставка здесь не нужна — раньше она глушила и старт,
+     и обновление своим вторым редиректом. */
+  try {
+    location.replace('companies.html' + (location.search || ''));
+  } catch (e) {
+    location.replace('companies.html');
+  }
+</script>
 </body>
 </html>
