@@ -1,6 +1,6 @@
 'use strict';
 
-/* ===== Должок! — общий интерфейс: шапка, сообщения, кэш, стили (v13) ===== */
+/* ===== Должок! — общий интерфейс: шапка, сообщения, кэш, стили (v14) ===== */
 /* ---------- 6. Мелкая обвязка, которой пользуются все экраны ---------- */
 window.$ = window.$ || function (id) { return document.getElementById(id); };
 function esc(s) {
@@ -110,10 +110,13 @@ window.isForceRefresh = function () {
   } catch (e) { return false; }
 };
 
-/* Внутренние ссылки помечаем ?inapp=1 в момент клика: метка оседает
-   в истории, и возврат «назад» попадает на уже отмеченный адрес. */
+/* Ссылки внутри приложения: клик по ссылке правим в момент нажатия.
+   1) стрелки «назад», ведущие на index.html (заставку), переводим сразу
+      на companies.html — заставка видна только при реальном запуске;
+   2) прочие внутренние ссылки помечаем ?inapp=1.
+   Ссылки с force=1 (кнопка обновления) не трогаем: они уходят на
+   заставку намеренно. */
 function wireInappLinks() {
-  if (urlHasInapp()) return;
   document.addEventListener('click', function (ev) {
     try {
       const t = ev.target;
@@ -122,6 +125,11 @@ function wireInappLinks() {
       let href = a.getAttribute('href') || '';
       if (!href || href.charAt(0) === '#' || /^https?:/i.test(href)) return;
       if (href.indexOf('.html') < 0) return;
+      if (href.indexOf('force=1') >= 0) return;
+      if (href.indexOf('index.html') >= 0) {
+        href = href.replace(/(^|\/)index\.html/, '$1companies.html');
+        a.setAttribute('href', href);
+      }
       if (href.indexOf('inapp=1') >= 0) return;
       a.setAttribute('href', href + (href.indexOf('?') >= 0 ? '&' : '?') + 'inapp=1');
     } catch (e) {}
@@ -333,4 +341,4 @@ window.initialsFor = initialsFor;
 window.updateHeaderAvatar = updateHeaderAvatar;
 window.initPage = initPage;
 window.applyBlockDefaults = applyBlockDefaults;
-console.log('dolzhok ui v13: загружен');
+console.log('dolzhok ui v14: загружен');
