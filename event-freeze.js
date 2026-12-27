@@ -1,14 +1,15 @@
 'use strict';
 
-/* ===== Должок! — фиксация встречи (снежинка) и меню действий шапки (v4) ===== */
+/* ===== Должок! — фиксация встречи (снежинка) и меню действий шапки (v5) ===== */
+console.log('dolzhok: event-freeze v5 — подпись кнопки по состоянию');
 function updateFreezeUI() {
   const frozen = state.ev && state.ev.frozen;
   document.body.classList.toggle('frozen', !!frozen);
   const btn = $('freeze-btn');
   if (btn) {
-    btn.textContent = '❄ Зафиксировать';
+    btn.textContent = frozen ? '❄ Разморозить' : '❄ Заморозить';
     btn.className = 'ev-menu-item' + (frozen ? ' snow-green' : '');
-    btn.title = frozen ? 'Зафиксировано — нажмите, чтобы снова редактировать' : 'Заморозить — состав и покупки фиксируются';
+    btn.title = frozen ? 'Разморозить — снова можно редактировать' : 'Заморозить — состав и покупки фиксируются';
   }
   // при каждой перерисовке меню закрывается — открытым оно бывает только по клику
   const menu = $('ev-menu');
