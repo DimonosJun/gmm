@@ -1,6 +1,6 @@
 'use strict';
 
-/* ===== Должок! — общий интерфейс: шапка, сообщения, кэш, стили (v15) ===== */
+/* ===== Должок! — общий интерфейс: шапка, сообщения, кэш, стили (v21) ===== */
 /* ---------- 6. Мелкая обвязка, которой пользуются все экраны ---------- */
 window.$ = window.$ || function (id) { return document.getElementById(id); };
 function esc(s) {
@@ -215,8 +215,7 @@ window.__mePhotoFail = function (img) {
 function forceRefresh() {
   try { sessionStorage.setItem(REFRESH_KEY, String(Date.now())); } catch (e) {}
   _lsSet(REFRESH_KEY, String(Date.now()));
-  /* обновление идёт сразу на список: прогресс покажет companies.js,
-     заезд на заставку не нужен */
+  /* обновление без заезда на заставку: прогресс живёт на companies.js */
   location.href = './companies.html?force=1';
 }
 
@@ -340,4 +339,4 @@ window.initialsFor = initialsFor;
 window.updateHeaderAvatar = updateHeaderAvatar;
 window.initPage = initPage;
 window.applyBlockDefaults = applyBlockDefaults;
-console.log('dolzhok ui v20: загружен');
+console.log('dolzhok ui v21: загружен');

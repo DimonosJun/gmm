@@ -1,11 +1,14 @@
 'use strict';
 
-/* companies.js (v39): главный экран на companies.html.
-   Прогресс-бар живёт здесь и показывается при свежем запуске и при
-   обновлении (?force=1 от кнопки ↻). Возврат с company/event и навигация
-   «назад» прогресс не показывают. Решают referrer, тип навигации и адрес —
-   никаких флагов в хранилищах. */
-console.log('dolzhok: companies v39 — прогресс при запуске и обновлении');
+/* companies.js (v41): главный экран на companies.html.
+   Стакан (заставка с прогрессом) живёт здесь и показывается только при
+   свежем входе в приложение. Решают document.referrer и тип навигации —
+   никаких флагов в хранилищах:
+   - пришёл с company.html / event.html / index.html — стакан не нужен;
+   - возврат «назад» (навигация back_forward) — тоже нет;
+   - ?force=1 (кнопка обновления) — стакан уже был на index.html, здесь нет;
+   - иначе это свежий запуск — показываем стакан и грузим данные по сети. */
+console.log('dolzhok: companies v41 — прогресс самодостаточный, показ при запуске и обновлении');
 let ready = false;
 let splashPending = false;
 const state = { companies: [] };
@@ -120,13 +123,7 @@ async function createCompany() {
   }
 }
 
-/* --- Решение о показе прогресса: по referrer, типу навигации и force ---
-   - ?force=1 (кнопка обновления) — прогресс обязателен, кэш пропускается;
-   - referrer company/event — возврат с внутреннего экрана, прогресса нет;
-   - навигация «назад» или перезагрузка — прогресса нет;
-   - index.html в списке «внутренних» НЕТ: при запуске ВК может вести
-     на index.html, и после его редиректа referrer будет index.html —
-     это как раз свежий запуск, прогресс нужен. */
+/* --- Решение о показе стакана: по referrer и типу навигации --- */
 function decideSplash() {
   let ref = '';
   try { ref = String(document.referrer || ''); } catch (e) {}
@@ -135,13 +132,46 @@ function decideSplash() {
     const nav = (window.performance && performance.getEntriesByType) ? performance.getEntriesByType('navigation') : null;
     if (nav && nav[0] && nav[0].type) navType = nav[0].type;
   } catch (e) {}
+  /* index.html — это вход в приложение, а не внутренний экран:
+     если мы пришли с него, значит это запуск — прогресс нужен. */
   const fromScreens = /company\.html|event\.html/i.test(ref);
   let force = false;
   try { force = /[?&]force=1/.test(location.search); } catch (e) {}
-  if (force) return true;
-  if (fromScreens) return false;
-  if (navType === 'back_forward' || navType === 'reload') return false;
-  return true;
+  let inapp = false;
+  try { inapp = /[?&]inapp=1/.test(location.search); } catch (e) {}
+  if (inapp) return false; /* пришли по внутренней ссылке — прогресса нет */
+  return force || (!fromScreens && navType !== 'back_forward' && navType !== 'reload');
+}
+
+/* --- Разметка и стили прогресса: companies.js создаёт их сам.
+   «Пустой экран» невозможен в принципе: даже если в companies.html нет
+   блока заставки, прогресс отрисуется здесь, со своими стилями. --- */
+function ensureSplashMarkup() {
+  let boot = $('boot');
+  if (boot) return boot;
+  try {
+    if (!document.getElementById('splash-style')) {
+      const st = document.createElement('style');
+      st.id = 'splash-style';
+      st.textContent =
+        '#boot{position:fixed;left:0;top:0;right:0;bottom:0;z-index:9999;background:#f2f6ee;' +
+        'display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;}' +
+        '#boot .boot-title{font-size:24px;font-weight:700;color:#2c3a2f;font-family:system-ui,sans-serif;}' +
+        '#boot .boot-barwrap{width:min(260px,70vw);height:10px;border-radius:6px;background:#dfe8d8;overflow:hidden;}' +
+        '#boot #boot-bar{height:100%;width:0%;background:linear-gradient(90deg,#5a9e6f,#7a9a6d);' +
+        'border-radius:6px;transition:width .1s linear;}' +
+        '#boot #boot-pct{font-size:13px;color:#7a8a7c;font-family:system-ui,sans-serif;}';
+      document.head.appendChild(st);
+    }
+    boot = document.createElement('div');
+    boot.id = 'boot';
+    boot.innerHTML =
+      '<div class="boot-title">Загружаю…</div>' +
+      '<div class="boot-barwrap"><div id="boot-bar"></div></div>' +
+      '<div id="boot-pct">0%</div>';
+    document.body.appendChild(boot);
+  } catch (e) {}
+  return $('boot');
 }
 
 /* --- Стакан: анимация 0 → 90%, на приходе данных — рывок до 100% и открытие --- */
@@ -170,6 +200,8 @@ function startSplashFlow() {
         setTimeout(function () {
           splashPending = false;
           ready = true;
+          const b = $('boot');
+          if (b && b.parentNode) b.parentNode.removeChild(b);
           showMain();
         }, 250);
       }
@@ -233,6 +265,10 @@ async function loadCompanies() {
     if (main) main.style.display = splash ? 'none' : '';
     if (boot && !splash) boot.style.display = 'none';
   } catch (e) {}
+  if (splash) {
+    /* разметка прогресса гарантирована: создаём, если её нет в html */
+    try { boot = ensureSplashMarkup(); } catch (e) {}
+  }
   /* предохранитель: как бы ни пошло дальше — экран откроется */
   setTimeout(function () {
     splashPending = false;
