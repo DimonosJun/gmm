@@ -1,7 +1,8 @@
-/* companies.js (v31): cache-first — кэш на экран мгновенно, сеть обновляет в фоне.
-   Стакан показывается один раз за запуск приложения: при повторных заходах
-   на главную загрузочный экран прячется сразу (ui.js: hideBootIfSplashShown).
-   Переходы внутри приложения помечаются ?inapp=1 (ui.js: withInapp). */
+/* companies.js (v32): cache-first — кэш на экран мгновенно, сеть обновляет в фоне.
+   Стакан один раз за запуск (ui.js: hideBootIfSplashShown).
+   Ключевое: unblock() не только прячет #boot, но и ПОКАЗЫВАЕТ #main —
+   без этого после скрытия загрузочного экрана остаётся пустая страница.
+   Плюс страховка: таймер снимает экран в любом случае. */
 console.log('dolzhok: companies — cache-first активен');
 let ready = false;
 const state = { companies: [] };
@@ -9,14 +10,26 @@ const state = { companies: [] };
 function unblock() {
   if (ready) return;
   ready = true;
-  $('boot').style.display = 'none';
+  const b = $('boot');
+  if (b) b.style.display = 'none';
+  const m = $('main');
+  if (m) m.style.display = ''; /* показываем главный экран — это и был пропавший шаг */
   /* заставка показана — запоминаем до конца запуска приложения */
   if (window.markSplashShown) window.markSplashShown();
+}
+
+function showListError(e) {
+  const box = $('company-list');
+  if (box) box.innerHTML = '<div class="empty">Не удалось отрисовать список: ' + esc(e && e.message ? e.message : e) + '</div>';
+}
+function safeRender() {
+  try { renderCompanies(); } catch (e) { showListError(e); }
 }
 
 function renderCompanies() {
   const box = $('company-list');
   if (!box) return;
+  try {
   if (!state.companies.length) {
     box.innerHTML = '<div class="empty">Пока вы ни в одной компании.<br>Создайте свою — или попросите близких добавить вас в их.</div>';
   } else {
@@ -31,6 +44,7 @@ function renderCompanies() {
     ).join('');
   }
   ensureCreateCard();
+  } catch (e) { showListError(e); }
 }
 
 // карточка создания компании: если в HTML есть готовая форма — используем её,
@@ -90,8 +104,7 @@ async function createCompany() {
       Cache.store.set('companies', state.companies);
     }
     if (d && d.id) {
-      const go = './company.html?id=' + encodeURIComponent(d.id);
-      location.href = window.withInapp ? window.withInapp(go) : go;
+      location.href = './company.html?id=' + encodeURIComponent(d.id);
       return;
     }
   } catch (e) {
@@ -99,17 +112,21 @@ async function createCompany() {
   } finally {
     setLoading(false);
     unblock();
-    renderCompanies();
+    safeRender();
   }
 }
 
 // кэш рисуем мгновенно и СРАЗУ снимаем загрузочный экран,
 // сеть лишь тихо обновляет данные (stale-while-revalidate)
 async function loadCompanies() {
-  const cached = (window.Cache && Cache.store) ? Cache.store.peek('companies') : null;
+  let cached = null;
+  try {
+    if (window.Cache && Cache.store && Cache.store.peek) cached = Cache.store.peek('companies');
+    else if (window.cacheGet) { const w = cacheGet('companies'); cached = w && w.v ? w.v : null; }
+  } catch (e) { cached = null; }
   if (cached && cached.length) {
     state.companies = cached;
-    renderCompanies();
+    safeRender();
     setLoading(false);
     unblock(); /* главный экран виден до ответа сети */
   }
@@ -117,7 +134,7 @@ async function loadCompanies() {
   try {
     const d = await api('getCompanies');
     state.companies = d.companies || [];
-    Cache.store.set('companies', state.companies);
+    try { Cache.store.set('companies', state.companies); } catch (e) {}
     setMsg('');
   } catch (e) {
     if (cached && cached.length) setMsg('Нет связи — показаны сохранённые данные');
@@ -125,17 +142,22 @@ async function loadCompanies() {
   } finally {
     setLoading(false);
     unblock();
-    renderCompanies();
+    safeRender();
   }
 }
 
 (async function () {
-  await initPage();
-  /* стакан — один раз за запуск: если заставка в этом запуске уже была,
-     прячем загрузочный экран сразу, список компаний подтянется из кэша */
-  if (window.hideBootIfSplashShown) window.hideBootIfSplashShown();
+  /* страховка номер один: как бы ни завершились шаги ниже, экран откроется */
+  setTimeout(unblock, 8000);
+  try {
+    await initPage();
+    /* стакан — один раз за запуск: если заставка уже была,
+       прячем загрузочный экран сразу, список подтянется из кэша */
+    if (window.hideBootIfSplashShown) window.hideBootIfSplashShown();
+  } catch (e) {
+    console.log('dolzhok: старт — ошибка init:', (e && e.message) || e);
+  }
   loadCompanies();
-  loadAvatars('').then(function () { renderCompanies(); });
-  setTimeout(unblock, 20000);
+  try { loadAvatars('').then(function () { safeRender(); }); } catch (e) {}
 })();
 window.avatarsChanged = function () { renderCompanies(); };
