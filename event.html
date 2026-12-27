@@ -3,17 +3,17 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Посиделки — мероприятие</title>
+<title>Должок! - Встречи</title>
 <link rel="stylesheet" href="./style.css?v=23">
 </head>
 <body>
   <div id="msg" class="msg"></div>
-  <div id="boot" class="boot"><span class="spinner"></span> Загружаю мероприятие…</div>
+  <div id="boot" class="boot"><span class="spinner"></span> Загружаю встречу…</div>
   <div id="main" style="display:none">
     <div class="card">
       <a class="back" id="back-link" href="./company.html">← Компания</a>
       <div class="hrow">
-        <h2 id="ename">Мероприятие</h2>
+        <h2 id="ename">Встреча</h2>
         <span id="loading" style="display:none"><span class="spinner"></span></span>
         <span class="hactions">
           <span class="ev-menu-wrap">
@@ -21,7 +21,7 @@
             <span id="ev-menu" class="ev-menu" hidden>
               <button id="rename-event" class="ev-menu-item">✎ Переименовать</button>
               <button id="freeze-btn" class="ev-menu-item">❄ Зафиксировать</button>
-              <button id="delete-event" class="ev-menu-item danger">🗑 Удалить мероприятие</button>
+              <button id="delete-event" class="ev-menu-item danger">🗑 Удалить встречу</button>
             </span>
           </span>
         </span>
@@ -48,7 +48,7 @@
       </details>
 
       <details class="sec">
-        <summary>Доступные <span id="d-count" class="muted"></span></summary>
+        <summary>Доступные участники<span id="d-count" class="muted"></span></summary>
         <div class="inline"><button id="refresh-avail" class="ghost">Обновить</button></div>
         <div id="available"></div>
         <div id="merge-area"></div>
