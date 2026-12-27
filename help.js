@@ -1,6 +1,13 @@
 'use strict';
-/* Справка «Должок!»: кнопка «?» в шапке, окно с дисклеймером и инструкцией (v3) */
+/* Справка «Должок!»: кнопка «?», дисклеймер с аватаром автора и инструкцией (v5) */
 (function () {
+  /* Аватар автора. В приложении нет токена на users.get, поэтому динамически
+     тянуть фото другого человека нельзя. Надёжный способ: положите файл с
+     вашей аватаркой в корень приложения (например author.jpg) и впишите сюда
+     'author.jpg'. Файл лежит рядом с приложением, ссылки ВК не протухают. */
+  var AUTHOR_PHOTO_URL = ''; /* например: 'author.jpg' */
+  var AUTHOR_PROFILE_URL = 'https://vk.ru/dimonos';
+
   function esc(s) {
     return String(s === undefined || s === null ? '' : s)
       .replace(/[&<>"']/g, function (c) {
@@ -8,8 +15,7 @@
       });
   }
 
-  var AUTHOR_URL = 'https://vk.ru/dimonos';
-  var AUTHOR_ID = 'dimonos';
+  var ALICE_LOGO = '<svg viewBox="0 0 48 48" aria-hidden="true"><defs><linearGradient id="aliceGrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7b4dff"/><stop offset="1" stop-color="#ff5ea8"/></linearGradient></defs><circle cx="24" cy="24" r="22" fill="url(#aliceGrad)"/><path d="M15 32c2-9 5-14 9-14s7 5 9 14c-3-2-6-3-9-3s-6 1-9 3z" fill="#ffffff"/><circle cx="24" cy="14.5" r="2.6" fill="#ffffff"/></svg>';
 
   var CSS = [
     '.help-btn{background:none;color:#2c3a2f;font-size:20px;font-weight:700;line-height:1;',
@@ -27,9 +33,17 @@
     '.help-modal h3{margin:0 0 12px;font-size:19px;color:#2c3a2f;}',
     '.help-disclaimer p{margin:0 0 10px;font-size:14px;line-height:1.5;color:#3c4a3f;}',
     '.help-disclaimer ul{margin:0 0 10px;padding-left:20px;font-size:14px;line-height:1.5;color:#3c4a3f;}',
-    '.help-alisa-line{display:flex;align-items:center;gap:6px;}',
-    '.help-alisa-line svg{width:20px;height:20px;flex:0 0 auto;border-radius:50%;',
-      'box-shadow:0 1px 3px rgba(30,42,33,.2);}',
+    '.help-disclaimer b{color:#2c3a2f;}',
+    '.help-credit{display:flex;align-items:center;gap:8px;margin:12px 0 10px;',
+      'font-size:14px;color:#3c4a3f;}',
+    '.help-credit svg{width:22px;height:22px;flex:none;}',
+    '.help-author-link{display:inline-flex;vertical-align:middle;margin-right:5px;',
+      'text-decoration:none;}',
+    '.help-author-link img{width:26px;height:26px;border-radius:50%;display:block;',
+      'object-fit:cover;}',
+    '.help-author-fallback{width:26px;height:26px;border-radius:50%;display:flex;',
+      'align-items:center;justify-content:center;color:#fff;font-size:13px;',
+      'font-weight:700;}',
     '.help-open-instr{display:block;margin:14px auto 0;padding:10px 18px;border:0;border-radius:10px;',
       'background:#5a9e6f;color:#fff;font:inherit;font-size:15px;font-weight:600;cursor:pointer;}',
     '.help-open-instr:hover{background:#519166;}',
@@ -38,15 +52,7 @@
     '.help-back:hover{background:#edf4e8;}',
     '.help-instr h4{margin:14px 0 6px;font-size:15px;color:#2c3a2f;}',
     '.help-instr p{margin:0 0 8px;font-size:14px;line-height:1.5;color:#3c4a3f;}',
-    '.help-instr ul{margin:0 0 8px;padding-left:20px;font-size:14px;line-height:1.5;color:#3c4a3f;}',
-    '.help-author-line{display:flex;align-items:center;gap:8px;flex-wrap:wrap;}',
-    '.help-author-avatar{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;',
-      'width:40px;height:40px;border-radius:50%;overflow:hidden;text-decoration:none;',
-      'font-size:15px;font-weight:700;color:#fff;box-shadow:0 1px 3px rgba(30,42,33,.25);}',
-    '.help-author-avatar img{width:100%;height:100%;object-fit:cover;display:block;}',
-    '.help-author-avatar:hover{opacity:.88;}',
-    '.help-author-nick{color:#3f7a4f;font-weight:600;text-decoration:none;}',
-    '.help-author-nick:hover{text-decoration:underline;}'
+    '.help-instr ul{margin:0 0 8px;padding-left:20px;font-size:14px;line-height:1.5;color:#3c4a3f;}'
   ];
 
   function injectStyles() {
@@ -57,75 +63,38 @@
     document.head.appendChild(st);
   }
 
-  /* Цвет-заглушка аватарки автора: генерируется из имени, как у участников */
-  function authorFallbackColor() {
-    var h = 0, s = 'Димон';
-    for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
-    return 'hsl(' + (h % 360) + ',55%,45%)';
+  /* ---------- Аватар автора ---------- */
+  function fallbackAvatar() {
+    /* Сгенерированный цвет фона из имени, как у участников */
+    var name = 'dimonos', h = 0;
+    for (var i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) % 360;
+    var el = document.createElement('span');
+    el.className = 'help-author-fallback';
+    el.style.background = 'hsl(' + h + ',45%,45%)';
+    el.textContent = 'Д';
+    return el;
   }
 
-  /* Логотип Алисы — встроенный SVG, работает без сети */
-  function alisaLogoSvg() {
-    return '<svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg" aria-label="Алиса">' +
-      '<defs><linearGradient id="dolzhok-alisa-grad" x1="0" y1="1" x2="1" y2="0">' +
-      '<stop offset="0" stop-color="#ff3fd8"/><stop offset="1" stop-color="#5b4cf5"/>' +
-      '</linearGradient></defs>' +
-      '<circle cx="50" cy="50" r="48" fill="url(#dolzhok-alisa-grad)"/>' +
-      '<path d="M50 36 L71 64 L29 64 Z" fill="#fff" stroke="#fff" stroke-width="14" ' +
-      'stroke-linejoin="round"/></svg>';
-  }
-
-  /* Аватар автора: VK API users.get по фиксированному профилю dimonos.
-     Пробуем vk-bridge под любыми глобальными именами, затем обёртку window.api.
-     Если ни один способ не найден — сообщаем в консоль, остаётся цветная заглушка. */
-  function tryFetchAuthorPhoto(done) {
-    var params = { user_ids: AUTHOR_ID, fields: 'photo_200', v: '5.131' };
-    var settled = false;
-    function finish(r) {
-      if (settled) return; settled = true;
-      try {
-        var u = r && r.response && r.response[0];
-        done(u && u.photo_200 ? u.photo_200 : null);
-      } catch (e) { done(null); }
+  function buildAuthorLink() {
+    var link = document.createElement('a');
+    link.className = 'help-author-link';
+    link.href = AUTHOR_PROFILE_URL;
+    link.target = '_blank';
+    link.rel = 'noopener';
+    link.title = 'Написать автору';
+    if (AUTHOR_PHOTO_URL) {
+      var img = new Image();
+      img.src = AUTHOR_PHOTO_URL;
+      img.alt = 'аватар автора';
+      img.onerror = function () {
+        link.innerHTML = '';
+        link.appendChild(fallbackAvatar());
+      };
+      link.appendChild(img);
+    } else {
+      link.appendChild(fallbackAvatar());
     }
-    function fail() { if (!settled) { settled = true; done(null); } }
-
-    var candidates = [window.vkBridge, window.bridge, window.vk && window.vk.Bridge];
-    for (var i = 0; i < candidates.length; i++) {
-      var b = candidates[i];
-      if (!b) continue;
-      var owner = b, send = b.send;
-      if (typeof send !== 'function') {
-        owner = b.default; send = owner && owner.send;
-      }
-      if (typeof send !== 'function') continue;
-      try {
-        send.call(owner, 'VKWebAppCallAPIMethod',
-          { method: 'users.get', params: params, request_id: 'dolzhok-help-author' })
-          .then(finish, fail);
-        return;
-      } catch (e1) {}
-    }
-    try {
-      if (typeof window.api === 'function') {
-        window.api('users.get', params, finish);
-        return;
-      }
-    } catch (e2) {}
-    console.warn('help.js: аватар автора не загрузился — не найден способ вызвать VK API ' +
-      '(vk-bridge или window.api). Проверьте, как определена fetchProfile.');
-    fail();
-  }
-
-  function loadAuthorAvatar() {
-    var el = document.getElementById('help-author-avatar');
-    if (!el || el.dataset.photo === '1') return;
-    tryFetchAuthorPhoto(function (url) {
-      if (url && el && el.isConnected) {
-        el.innerHTML = '<img alt="Аватар автора" src="' + esc(url) + '">';
-        el.dataset.photo = '1';
-      }
-    });
+    return link;
   }
 
   var overlay = null;
@@ -148,20 +117,22 @@
             '<li><b>сохранность данных</b> — записи хранятся в общедоступных ресурсах и сервисах, ' +
             'удалить их можно так же легко, как внести; периодически копируйте важное сами;</li>' +
             '<li><b>достоверность и полноту данных</b>, введённых и размещённых пользователями;</li>' +
-            '<li><b>бесперебойную работу</b> — приложение зависит от общедоступных ресурсов и сервисов, ' +
-            'возможны перерывы, ошибки и изменения в их работе;</li>' +
+            '<li><b>бесперебойную работу</b> — приложение зависит от общедоступных ресурсов и ' +
+            'сервисов, возможны перерывы, ошибки и изменения в их работе;</li>' +
             '<li><b>результат расчётов</b> — приложение лишь помогает посчитать; окончательные ' +
             'договорённости остаются за людьми, за споры и фактические денежные переводы между ' +
             'участниками автор ответственности не несёт.</li>' +
           '</ul>' +
-          '<p>Данные вводятся самими участниками. При добавлении человека из ВК уведомление ему ' +
-          'не приходит.</p>' +
-          '<p class="help-alisa-line">Приложение создано благодаря Алисе ' + alisaLogoSvg() + '</p>' +
-          '<p class="help-author-line">Нашли ошибку или хотите предложить что-то — напишите автору: ' +
-          '<a class="help-author-avatar" id="help-author-avatar" href="' + AUTHOR_URL + '" ' +
-          'target="_blank" rel="noopener" title="Написать автору" ' +
-          'style="background:' + authorFallbackColor() + '">Д</a> ' +
-          '<a class="help-author-nick" href="' + AUTHOR_URL + '" target="_blank" rel="noopener">vk.ru/dimonos</a></p>' +
+          '<p>Данные вводятся самими участниками. При добавлении человека из ВК уведомление ' +
+          'ему не приходит.</p>' +
+          '<div class="help-credit">' + ALICE_LOGO +
+            '<span>Приложение создано благодаря Алисе</span>' +
+          '</div>' +
+          '<p>Нашли ошибку или хотите предложить что-то — напишите автору: ' +
+            '<span id="help-author-photo"></span>' +
+            '<a href="https://vk.ru/dimonos" target="_blank" rel="noopener">vk.ru/dimonos</a>' +
+          '</p>' +
+          '<p>Используя приложение, вы соглашаетесь с этими условиями.</p>' +
           '<button class="help-open-instr" id="help-open-instr" type="button">Инструкция по использованию</button>' +
         '</div>' +
         '<div class="help-instr" id="help-view-instr" hidden>' +
@@ -171,6 +142,8 @@
         '</div>' +
       '</div>';
     document.body.appendChild(overlay);
+    var slot = overlay.querySelector('#help-author-photo');
+    if (slot) slot.appendChild(buildAuthorLink());
     overlay.addEventListener('click', function (e) { if (e.target === overlay) close(); });
     overlay.querySelector('.help-close').addEventListener('click', close);
     overlay.querySelector('.help-back').addEventListener('click', function () { show('main'); });
@@ -205,7 +178,6 @@
     renderInstr();
     show('main');
     overlay.hidden = false;
-    loadAuthorAvatar();
   }
   function close() { if (overlay) overlay.hidden = true; }
 
