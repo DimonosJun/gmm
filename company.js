@@ -286,7 +286,7 @@ $('delete-company').addEventListener('click', async function () {
     await api('deleteCompany', { companyId: companyId });
     cacheDel('company:' + companyId);
     cacheDel('companies');
-    location.href = './index.html';
+    location.href = './companies.html';
   } catch (e) {
     setMsg('Ошибка: ' + e.message, true);
     setLoading(false);
