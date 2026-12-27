@@ -1,4 +1,6 @@
-/* companies.js: cache-first — кэш на экран мгновенно, сеть обновляет в фоне */
+/* companies.js (v28): cache-first — кэш на экран мгновенно, сеть обновляет в фоне.
+   Стакан показывается один раз за запуск приложения: при повторных заходах
+   на главную загрузочный экран прячется сразу (ui.js: hideBootIfSplashShown). */
 console.log('dolzhok: companies — cache-first активен');
 let ready = false;
 const state = { companies: [] };
@@ -7,7 +9,8 @@ function unblock() {
   if (ready) return;
   ready = true;
   $('boot').style.display = 'none';
-  $('main').style.display = 'block';
+  /* заставка показана — запоминаем до конца запуска приложения */
+  if (window.markSplashShown) window.markSplashShown();
 }
 
 function renderCompanies() {
@@ -126,6 +129,9 @@ async function loadCompanies() {
 
 (async function () {
   await initPage();
+  /* стакан — один раз за запуск: если заставка в этом запуске уже была,
+     прячем загрузочный экран сразу, список компаний подтянется из кэша */
+  if (window.hideBootIfSplashShown) window.hideBootIfSplashShown();
   loadCompanies();
   loadAvatars('').then(function () { renderCompanies(); });
   setTimeout(unblock, 20000);
