@@ -5,52 +5,67 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Посиделки</title>
 <link rel="stylesheet" href="./style.css?v=23">
-<style>
-  body{min-height:100vh;margin:0;display:flex;align-items:center;justify-content:center;}
-</style>
-</head>
-<body>
-  <!-- Страница-заставка: стакан показывается один раз при запуске приложения,
-       затем молча переходим на companies.html. Никаких флагов — заставка
-       существует только на этом адресе, возвраты внутрь приложения её не видят. -->
-  <div class="boot"><span class="spinner"></span> Загружаю…</div>
+<script src="core.js?v=9"></script>
+<script>
+(function () {
+  var SHOWN_MS = 2200; /* длительность заставки при запуске */
+  var MAX_MS = 6000;   /* страховка, если что-то зависло */
 
-  <script src="core.js?v=9"></script>
-  <script src="cache.js?v=9"></script>
-  <script>
-  (function () {
-    var SHOWN_MS = 2200;   /* длительность заставки */
-    var MAX_MS = 6000;     /* страховка, если что-то зависло */
-
-    /* заранее тянем список компаний — к переходу он уже в кэше */
+  function navType() {
     try {
-      Promise.resolve(window.api ? api('getCompanies') : null).then(function (d) {
-        try { if (d && d.companies && window.Cache && Cache.store) Cache.store.set('companies', d.companies); } catch (e) {}
+      if (window.performance && performance.getEntriesByType) {
+        var nav = performance.getEntriesByType('navigation')[0];
+        if (nav && nav.type) return nav.type;
+      }
+    } catch (e) {}
+    try {
+      if (window.performance && performance.navigation) {
+        return performance.navigation.type === 2 ? 'back_forward' : 'navigate';
+      }
+    } catch (e) {}
+    return 'navigate';
+  }
+
+  function go() {
+    if (go.__done) return;
+    go.__done = true;
+    try {
+      var sp = new URLSearchParams(location.search);
+      var force = sp.get('force') === '1';
+      var back = sp.get('back') || 'companies.html';
+      sp.delete('back');
+      sp.delete('force');
+      if (force) back += (back.indexOf('?') >= 0 ? '&' : '?') + 'force=1';
+      var qs = sp.toString();
+      location.replace(back + (qs ? (back.indexOf('?') >= 0 ? '&' : '?') + qs : ''));
+    } catch (e) {
+      location.replace('companies.html');
+    }
+  }
+
+  var isReturn = (navType() === 'back_forward');
+  var hasBackParam = false;
+  try { hasBackParam = new URLSearchParams(location.search).get('back') != null; } catch (e) {}
+
+  if (isReturn && !hasBackParam) {
+    /* Возврат из компании/встречи: заставка не нужна — сразу на список */
+    go();
+  } else {
+    /* Запуск или принудительное обновление: показываем заставку */
+    try {
+      Promise.resolve(window.api ? window.api('getCompanies') : null).then(function (d) {
+        try {
+          if (d && d.companies && window.Cache && Cache.store) Cache.store.set('companies', d.companies);
+        } catch (e) {}
       }).catch(function () {});
     } catch (e) {}
-
-    function go() {
-      if (go.__done) return;
-      go.__done = true;
-      try {
-        var sp = new URLSearchParams(location.search);
-        var force = sp.get('force') === '1';
-        var back = sp.get('back') || 'companies.html';
-        sp.delete('back');
-        sp.delete('force');
-        if (force) {
-          back += (back.indexOf('?') >= 0 ? '&' : '?') + 'force=1';
-        }
-        var qs = sp.toString();
-        location.replace(back + (qs ? (back.indexOf('?') >= 0 ? '&' : '?') + qs : ''));
-      } catch (e) {
-        location.replace('companies.html');
-      }
-    }
-
     window.addEventListener('load', function () { setTimeout(go, SHOWN_MS); });
     setTimeout(go, MAX_MS);
-  })();
-  </script>
+  }
+})();
+</script>
+</head>
+<body>
+  <div class="boot"><span class="spinner"></span> Загружаю…</div>
 </body>
 </html>
