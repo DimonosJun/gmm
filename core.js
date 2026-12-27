@@ -1,6 +1,9 @@
-'use strict';
+use strict';
 
-/* ===== Посиделки — интеграция с таблицей (Google Apps Script), v9 ===== */
+/* ===== Посиделки — интеграция с таблицей (Google Apps Script), v10 =====
+   v10: api-запросы уходят только после подтверждения профиля ВК
+   (гейт из vk-auth v3). Без vk_user_id (вход из браузера по запасному
+   ключу) гейт не применяется. */
 const API_URL = 'https://script.google.com/macros/s/AKfycbwsC0TaRZRvp1OyE7J7hhcA0uTmxFXFn6q8E_Mb_Y2MK13bInNnvMPiTyGCk_jTRQepqw/exec';
 const KEY = 'posidelki-2026-secret';
 
@@ -20,10 +23,30 @@ function authParams() {
   return out;
 }
 
-/* обычные команды — JSONP (GET), он здесь работает стабильно */
+/* обычные команды — JSONP (GET), он здесь работает стабильно.
+   v10: перед первым запросом страница обязана дождаться профиля
+   (whenUserReady); если профиль не подтверждён — экран отказа и отказ. */
 function api(action, params, opts) {
   params = params || {};
   if (opts && opts.dataUrl) return postUpload(Object.assign({}, params, { action: action }));
+
+  const send = function () { return jsonp(action, params); };
+
+  /* вход из браузера без vk_user_id — запасной путь по ключу, не блокируем */
+  if (!window.VK_USER_ID) return send();
+  if (window.__authConfirmed) return send();
+
+  return window.whenUserReady(8000).then(function (p) {
+    if (!p) {
+      if (window.showAuthFail) window.showAuthFail();
+      return Promise.reject(new Error('Авторизация не подтверждена'));
+    }
+    window.__authConfirmed = true;
+    return send();
+  });
+}
+
+function jsonp(action, params) {
   return new Promise(function (resolve, reject) {
     const cb = 'dolzhokCb' + (++cbSeq);
     const s = document.createElement('script');
@@ -119,3 +142,4 @@ function postUpload(params) {
 }
 
 window.api = api;
+console.log('dolzhok: core v10 — api за гейтом авторизации');
