@@ -1,11 +1,6 @@
 'use strict';
-/* Справка «Должок!»: кнопка «?», дисклеймер с аватаром автора и инструкцией (v5) */
+/* Справка «Должок!»: кнопка «?», дисклеймер и инструкция (v6) */
 (function () {
-  /* Аватар автора. В приложении нет токена на users.get, поэтому динамически
-     тянуть фото другого человека нельзя. Надёжный способ: положите файл с
-     вашей аватаркой в корень приложения (например author.jpg) и впишите сюда
-     'author.jpg'. Файл лежит рядом с приложением, ссылки ВК не протухают. */
-  var AUTHOR_PHOTO_URL = ''; /* например: 'author.jpg' */
   var AUTHOR_PROFILE_URL = 'https://vk.ru/dimonos';
 
   function esc(s) {
@@ -15,7 +10,16 @@
       });
   }
 
-  var ALICE_LOGO = '<svg viewBox="0 0 48 48" aria-hidden="true"><defs><linearGradient id="aliceGrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7b4dff"/><stop offset="1" stop-color="#ff5ea8"/></linearGradient></defs><circle cx="24" cy="24" r="22" fill="url(#aliceGrad)"/><path d="M15 32c2-9 5-14 9-14s7 5 9 14c-3-2-6-3-9-3s-6 1-9 3z" fill="#ffffff"/><circle cx="24" cy="14.5" r="2.6" fill="#ffffff"/></svg>';
+  /* Логотип Алисы: круглый знак с фиксированными размерами, форма не зависит от контейнера */
+  var ALICE_LOGO =
+    '<svg width="22" height="22" viewBox="0 0 48 48" preserveAspectRatio="xMidYMid meet" aria-hidden="true">' +
+    '<defs><linearGradient id="aliceGradV6" x1="0" y1="0" x2="1" y2="1">' +
+    '<stop offset="0" stop-color="#6b4dff"/><stop offset="1" stop-color="#ff5ea8"/>' +
+    '</linearGradient></defs>' +
+    '<circle cx="24" cy="24" r="23" fill="url(#aliceGradV6)"/>' +
+    '<path d="M24 12c1.2 5.6 4.4 8.8 10 10-5.6 1.2-8.8 4.4-10 10-1.2-5.6-4.4-8.8-10-10 5.6-1.2 8.8-4.4 10-10z" fill="#ffffff"/>' +
+    '<circle cx="33.5" cy="15.5" r="2.4" fill="#ffffff"/>' +
+    '</svg>';
 
   var CSS = [
     '.help-btn{background:none;color:#2c3a2f;font-size:20px;font-weight:700;line-height:1;',
@@ -34,16 +38,10 @@
     '.help-disclaimer p{margin:0 0 10px;font-size:14px;line-height:1.5;color:#3c4a3f;}',
     '.help-disclaimer ul{margin:0 0 10px;padding-left:20px;font-size:14px;line-height:1.5;color:#3c4a3f;}',
     '.help-disclaimer b{color:#2c3a2f;}',
+    '.help-disclaimer a{color:#3f7a4f;}',
     '.help-credit{display:flex;align-items:center;gap:8px;margin:12px 0 10px;',
       'font-size:14px;color:#3c4a3f;}',
-    '.help-credit svg{width:22px;height:22px;flex:none;}',
-    '.help-author-link{display:inline-flex;vertical-align:middle;margin-right:5px;',
-      'text-decoration:none;}',
-    '.help-author-link img{width:26px;height:26px;border-radius:50%;display:block;',
-      'object-fit:cover;}',
-    '.help-author-fallback{width:26px;height:26px;border-radius:50%;display:flex;',
-      'align-items:center;justify-content:center;color:#fff;font-size:13px;',
-      'font-weight:700;}',
+    '.help-credit svg{width:22px;height:22px;max-width:22px;max-height:22px;flex:none;border-radius:50%;}',
     '.help-open-instr{display:block;margin:14px auto 0;padding:10px 18px;border:0;border-radius:10px;',
       'background:#5a9e6f;color:#fff;font:inherit;font-size:15px;font-weight:600;cursor:pointer;}',
     '.help-open-instr:hover{background:#519166;}',
@@ -61,40 +59,6 @@
     st.id = 'dolzhok-help-style';
     st.textContent = CSS.join('\n');
     document.head.appendChild(st);
-  }
-
-  /* ---------- Аватар автора ---------- */
-  function fallbackAvatar() {
-    /* Сгенерированный цвет фона из имени, как у участников */
-    var name = 'dimonos', h = 0;
-    for (var i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) % 360;
-    var el = document.createElement('span');
-    el.className = 'help-author-fallback';
-    el.style.background = 'hsl(' + h + ',45%,45%)';
-    el.textContent = 'Д';
-    return el;
-  }
-
-  function buildAuthorLink() {
-    var link = document.createElement('a');
-    link.className = 'help-author-link';
-    link.href = AUTHOR_PROFILE_URL;
-    link.target = '_blank';
-    link.rel = 'noopener';
-    link.title = 'Написать автору';
-    if (AUTHOR_PHOTO_URL) {
-      var img = new Image();
-      img.src = AUTHOR_PHOTO_URL;
-      img.alt = 'аватар автора';
-      img.onerror = function () {
-        link.innerHTML = '';
-        link.appendChild(fallbackAvatar());
-      };
-      link.appendChild(img);
-    } else {
-      link.appendChild(fallbackAvatar());
-    }
-    return link;
   }
 
   var overlay = null;
@@ -129,8 +93,7 @@
             '<span>Приложение создано благодаря Алисе</span>' +
           '</div>' +
           '<p>Нашли ошибку или хотите предложить что-то — напишите автору: ' +
-            '<span id="help-author-photo"></span>' +
-            '<a href="https://vk.ru/dimonos" target="_blank" rel="noopener">vk.ru/dimonos</a>' +
+            '<a href="' + AUTHOR_PROFILE_URL + '" target="_blank" rel="noopener">vk.ru/dimonos</a>' +
           '</p>' +
           '<p>Используя приложение, вы соглашаетесь с этими условиями.</p>' +
           '<button class="help-open-instr" id="help-open-instr" type="button">Инструкция по использованию</button>' +
@@ -142,8 +105,6 @@
         '</div>' +
       '</div>';
     document.body.appendChild(overlay);
-    var slot = overlay.querySelector('#help-author-photo');
-    if (slot) slot.appendChild(buildAuthorLink());
     overlay.addEventListener('click', function (e) { if (e.target === overlay) close(); });
     overlay.querySelector('.help-close').addEventListener('click', close);
     overlay.querySelector('.help-back').addEventListener('click', function () { show('main'); });
