@@ -1,14 +1,14 @@
 'use strict';
 
-/* companies.js (v34): главный экран на companies.html.
+/* companies.js (v36): главный экран на companies.html.
    Стакан (заставка с прогрессом) живёт здесь и показывается только при
    свежем входе в приложение. Решают document.referrer и тип навигации —
    никаких флагов в хранилищах:
-   - пришёл с company.html / event.html / index.html — стакан не нужен;
+   - пришёл с company.html / event.html — прогресс не нужен;
    - возврат «назад» (навигация back_forward) — тоже нет;
-   - ?force=1 (кнопка обновления) — стакан уже был на index.html, здесь нет;
+   - ?force=1 (кнопка обновления) — показываем прогресс до прихода данных;
    - иначе это свежий запуск — показываем стакан и грузим данные по сети. */
-console.log('dolzhok: companies v34 — стакан при свежем входе');
+console.log('dolzhok: companies v36 — прогресс на запуске и при обновлении');
 let ready = false;
 let splashPending = false;
 const state = { companies: [] };
@@ -132,15 +132,53 @@ function decideSplash() {
     const nav = (window.performance && performance.getEntriesByType) ? performance.getEntriesByType('navigation') : null;
     if (nav && nav[0] && nav[0].type) navType = nav[0].type;
   } catch (e) {}
-  const fromScreens = /company\.html|event\.html|index\.html/i.test(ref);
+  /* index.html в списке источников больше нет: он теперь мгновенный
+     редирект, и после него прогресс как раз нужен */
+  const fromScreens = /company\.html|event\.html/i.test(ref);
   let force = false;
   try { force = /[?&]force=1/.test(location.search); } catch (e) {}
-  return !force && !fromScreens && navType !== 'back_forward' && navType !== 'reload';
+  /* прогресс — при обновлении (↻) и при свежем запуске;
+     возврат из компании/встречи, «назад» и перезагрузка — без него */
+  return force || (!fromScreens && navType !== 'back_forward' && navType !== 'reload');
 }
 
 /* --- Стакан: анимация 0 → 90%, на приходе данных — рывок до 100% и открытие --- */
+/* Прогресс: если разметки загрузки на странице нет — создаём сами,
+   со своими стилями, чтобы не зависеть от style.css */
+function ensureSplash() {
+  let boot = $('boot');
+  if (!boot) {
+    boot = document.createElement('div');
+    boot.id = 'boot';
+    if (document.body.firstChild) document.body.insertBefore(boot, document.body.firstChild);
+    else document.body.appendChild(boot);
+  }
+  boot.innerHTML =
+    '<div class="boot-title">Должок! ☝️</div>' +
+    '<div class="boot-barwrap"><div id="boot-bar"></div></div>' +
+    '<div id="boot-pct">0%</div>';
+  try {
+    if (!document.getElementById('boot-inline-style')) {
+      const st = document.createElement('style');
+      st.id = 'boot-inline-style';
+      st.textContent = [
+        '#boot{position:fixed;top:0;left:0;right:0;bottom:0;z-index:999;background:#f4f7f0;',
+        'display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;}',
+        '#boot .boot-title{font-size:26px;font-weight:700;color:#2c3a2f;}',
+        '#boot .boot-barwrap{width:min(260px,70vw);height:10px;border-radius:6px;background:#dfe8d8;overflow:hidden;}',
+        '#boot #boot-bar{width:0%;height:100%;border-radius:6px;background:linear-gradient(90deg,#5a9e6f,#7a9a6d);transition:width .2s linear;}',
+        '#boot #boot-pct{font-size:14px;color:#7a8a7c;}'
+      ].join('');
+      document.head.appendChild(st);
+    }
+    boot.style.display = 'flex';
+  } catch (e) {}
+  return boot;
+}
+
 function startSplashFlow() {
   splashPending = true;
+  ensureSplash();
   const bar = $('boot-bar');
   const pct = $('boot-pct');
   let val = 0;

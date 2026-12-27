@@ -1,6 +1,6 @@
 'use strict';
 
-/* ===== Должок! — аватарки компаний, гостей и встреч ===== */
+/* ===== Должок! — аватарки компаний, гостей и встреч (v11: кэш ссылок в localStorage) ===== */
   /* ---------- 4. Аватарки ---------- */
   const avStore = { company: {}, participant: {}, event: {} };
   function avFor(type, id) {
@@ -53,14 +53,52 @@
     box.appendChild(sp);
   };
 
-  async function loadAvatars(companyId) {
+  /* кэш ссылок аватарок в localStorage: при повторных открытиях
+     аватарки рисуются вместе со списком, без ожидания сети */
+  const AV_CACHE_PREFIX = 'dolzhokAvatars:';
+  const AV_CACHE_MS = 10 * 60 * 1000; /* 10 минут */
+
+  function avCacheGet(key) {
+    try {
+      const raw = localStorage.getItem(AV_CACHE_PREFIX + key);
+      if (!raw) return null;
+      const w = JSON.parse(raw);
+      if (w && w.v && (Date.now() - (w.t || 0)) < AV_CACHE_MS) return w.v;
+    } catch (e) {}
+    return null;
+  }
+  function avCacheSet(key, v) {
+    try { localStorage.setItem(AV_CACHE_PREFIX + key, JSON.stringify({ v: v, t: Date.now() })); } catch (e) {}
+  }
+  function applyAvatars(a) {
+    avStore.company = (a && a.company) || {};
+    avStore.participant = (a && a.participant) || {};
+    avStore.event = (a && a.event) || {};
+  }
+  async function fetchAvatars(key, companyId) {
+    const before = JSON.stringify(avStore);
     try {
       const d = await api('getAvatars', { companyId: companyId || '' });
       const a = (d && d.avatars) ? d.avatars : (d || {});
-      avStore.company = a.company || {};
-      avStore.participant = a.participant || {};
-      avStore.event = a.event || {};
-    } catch (e) {}
+      applyAvatars(a);
+      avCacheSet(key, a);
+    } catch (e) { return false; }
+    return JSON.stringify(avStore) !== before;
+  }
+  async function loadAvatars(companyId) {
+    const key = companyId || 'all';
+    const cached = avCacheGet(key);
+    if (cached) {
+      applyAvatars(cached);
+      /* фоном освежаем кэш; если что-то изменилось — перерисовка через avatarsChanged */
+      fetchAvatars(key, companyId).then(function (changed) {
+        if (changed) {
+          try { if (typeof window.avatarsChanged === 'function') window.avatarsChanged(); } catch (e) {}
+        }
+      });
+      return;
+    }
+    await fetchAvatars(key, companyId);
   }
 
   function resizeToDataUrl(file, cb) {

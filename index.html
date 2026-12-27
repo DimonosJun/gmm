@@ -4,81 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Должок!</title>
-<link rel="stylesheet" href="./style.css?v=23">
-  <style>
-    /* заставка-стакан: самодостаточные стили, не зависят от style.css */
-    #boot{position:fixed;inset:0;z-index:999;background:#f2f6ee;
-      display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;}
-    #boot .b-title{font-size:24px;font-weight:700;color:#5a9e6f;}
-    #boot .spinner{width:34px;height:34px;border:3px solid #dbe7d4;border-top-color:#5a9e6f;
-      border-radius:50%;animation:bspin .9s linear infinite;}
-    @keyframes bspin{to{transform:rotate(360deg);}}
-    #boot .b-track{width:210px;height:8px;background:#dbe7d4;border-radius:6px;overflow:hidden;}
-    #boot .b-bar{height:100%;width:0%;background:linear-gradient(90deg,#5a9e6f,#7a9a6d);
-      border-radius:6px;transition:width .1s linear;}
-    #boot .b-pct{font-size:13px;color:#7a8a7c;}
-  </style>
 </head>
 <body>
-  <div id="boot">
-    <div class="b-title">Должок!</div>
-    <div class="spinner"></div>
-    <div class="b-track"><div class="b-bar" id="boot-bar"></div></div>
-    <div class="b-pct" id="boot-pct">0%</div>
-  </div>
-  <!-- Заставка: показывает стакан, грузит компании в кэш и уходит на список -->
-  <script src="browser.min.js?v=1"></script>
-  <script src="core.js?v=9"></script>
-  <script src="cache.js?v=9"></script>
-  <script src="vk-auth.js?v=2"></script>
-  <script>
-  (function () {
-    var MIN_MS = 2200;  /* минимальная длительность заставки */
-    var MAX_MS = 15000;  /* жёсткий предел ожидания данных */
-    var t0 = Date.now();
-    var val = 0, arrived = false, gone = false;
-    var bar = document.getElementById('boot-bar');
-    var pct = document.getElementById('boot-pct');
-    function draw() {
-      try {
-        if (bar) bar.style.width = Math.round(val) + '%';
-        if (pct) pct.textContent = Math.round(val) + '%';
-      } catch (e) {}
-    }
-    draw();
-    function go() {
-      if (gone) return;
-      if (Date.now() - t0 < MIN_MS) return; /* стакан должен отработать до конца */
-      gone = true;
-      clearInterval(iv);
-      try { location.replace('companies.html'); } catch (e) { location.replace('companies.html'); }
-    }
-    var iv = setInterval(function () {
-      if (arrived) {
-        val = Math.min(100, val + 8);
-        draw();
-        if (val >= 100) go();
-      } else {
-        val += (90 - val) * 0.08;
-        draw();
-      }
-    }, 50);
-    window.__splashData = function () { arrived = true; };
-    /* предел ожидания данных: дальше заставка уходит, даже если сеть молчит */
-    setTimeout(function () { arrived = true; }, MAX_MS - MIN_MS);
-    /* страховка от всего на свете */
-    setTimeout(go, MAX_MS + 500);
-    /* грузим данные той же цепочкой, что и список компаний */
-    try {
-      var p = (typeof api === 'function') ? api('getCompanies') : Promise.reject(new Error('no api'));
-      Promise.resolve(p).then(function (d) {
-        try {
-          if (d && d.companies && window.Cache && Cache.store) Cache.store.set('companies', d.companies);
-        } catch (e) {}
-        window.__splashData();
-      }).catch(function () { window.__splashData(); });
-    } catch (e) { window.__splashData(); }
-  })();
-  </script>
+<div style="font:16px system-ui,sans-serif;padding:24px;color:#555">Открываю…</div>
+<script>
+  try { location.replace('companies.html'); } catch (e) { location.href = 'companies.html'; }
+</script>
+<noscript><a href="companies.html">Открыть приложение</a></noscript>
 </body>
 </html>
