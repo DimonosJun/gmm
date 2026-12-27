@@ -1,7 +1,7 @@
 'use strict';
 
 /* ===== Должок! — страница встречи ===== */
-console.log('dolzhok: event — cache-first активен (v38), сохранения в фоне');
+console.log('dolzhok: event — cache-first активен (v39), сохранения в фоне');
 const params = new URLSearchParams(location.search);
 const companyId = params.get('companyId');
 const eventId = params.get('id');
@@ -26,12 +26,10 @@ function unblock() {
   if (ready) return;
   ready = true;
   try {
-    if (window.hideBoot) window.hideBoot();
-    else {
-      const b = $('boot'); if (b) b.style.display = 'none';
-      const m = $('main'); if (m) m.style.display = 'block';
-    }
-    if (window.markSplashShown) window.markSplashShown();
+    const b = $('boot');
+    if (b) b.style.display = 'none';
+    const m = $('main');
+    if (m) m.style.display = 'block';
   } catch (e) {}
 }
 
@@ -247,6 +245,8 @@ function render() {
             (Number(av.eff[pid].weight) !== 1 ? ' <span class="muted">вес ' + av.eff[pid].weight + '</span>' : '') +
           '</span>' +
         '</span>' +
+          (Number(av.eff[pid].weight) !== 1 ? ' <span class="muted">вес ' + av.eff[pid].weight + '</span>' : '') +
+        '</span>' +
         (editable ? '<button class="icon-btn" data-act="d-edit" data-id="' + esc(pid) + '" title="Редактировать">✎</button>' : '') +
         (editable ? '<button class="icon-btn" data-act="add-one" data-id="' + esc(pid) + '" title="Добавить отдельно">＋</button>' : '') +
       '</div>' +
@@ -262,6 +262,8 @@ function render() {
             (Number(av.eff[pid].weight) !== 1 ? ' <span class="muted">вес ' + av.eff[pid].weight + '</span>' : '') +
           '</span>' +
         '</span>' +
+            (Number(av.eff[pid].weight) !== 1 ? ' <span class="muted">вес ' + av.eff[pid].weight + '</span>' : '') +
+          '</span>' +
           (editable ? '<button class="icon-btn" data-act="d-edit" data-id="' + esc(pid) + '" title="Редактировать">✎</button>' : '') +
           (editable ? '<button class="icon-btn" data-act="add-one" data-id="' + esc(pid) + '" title="Добавить отдельно">＋</button>' : '') +
         '</div>' +
@@ -337,15 +339,9 @@ async function call(action, params) {
 }
 
 async function reload(force) {
+  /* ↻ в шапке ставит метку принудительного обновления — тогда ходим в сеть, минуя кэш */
+  if (!force && window.isForceRefresh && isForceRefresh()) force = true;
   const key = 'event:' + eventId;
-  // кнопка ↻ в шапке ставит метку принудительного обновления — учитываем её
-  let forced = force;
-  try {
-    if (window.isForceRefresh && window.isForceRefresh()) {
-      forced = true;
-      if (window.clearForceRefresh) window.clearForceRefresh();
-    }
-  } catch (e) {}
   let entry = null;
   try { entry = (window.cacheGet) ? cacheGet(key) : null; } catch (e) {}
   const cached = entry ? entry.v : ((window.Cache && Cache.store) ? Cache.store.peek(key) : null);
@@ -356,7 +352,7 @@ async function reload(force) {
     unblock(); /* встреча видна до ответа сети */
     setLoading(false);
   }
-  if (!forced && cached && cached.company && cached.attendees && entry &&
+  if (!force && cached && cached.company && cached.attendees && entry &&
       (window.cacheIsFresh ? cacheIsFresh(entry) : (entry.t && (Date.now() - entry.t < 300000)))) return;
   setLoading(true);
   try {
@@ -370,7 +366,7 @@ async function reload(force) {
   } finally {
     setLoading(false);
     unblock();
-    try { render(); } catch (e2) {}
+    render();
   }
 }
 
@@ -741,10 +737,10 @@ $('freeze-btn').addEventListener('click', async function () {
 });
 
 (async function () {
-  setTimeout(unblock, 15000); /* страховка: страница развернётся, даже если что-то выше упало */
-  try { await initPage(); } catch (e) { unblock(); }
+  await initPage();
   if (!companyId || !eventId) { setMsg('Не указан id мероприятия', true); return; }
-  try { loadAvatars('').then(function () { render(); }); } catch (e) {}
+  loadAvatars('').then(function () { render(); });
   await reload(false);
+  setTimeout(unblock, 20000);
 })();
 window.avatarsChanged = function () { render(); };

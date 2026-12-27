@@ -1,5 +1,6 @@
-/* companies.js: cache-first + стакан один раз за запуск (v29) */
-console.log('dolzhok: companies — cache-first активен');
+/* companies.js: cache-first — кэш на экран мгновенно, сеть обновляет в фоне */
+/* v30, build 2026-12-27: отказоустойчивый старт, стакан один раз за запуск */
+console.log('dolzhok: companies — cache-first активен (v30)');
 let ready = false;
 const state = { companies: [] };
 
@@ -7,24 +8,11 @@ function unblock() {
   if (ready) return;
   ready = true;
   try {
-    if (window.hideBoot) window.hideBoot();
-    else {
-      const b = $('boot'); if (b) b.style.display = 'none';
-      const m = $('main'); if (m) m.style.display = 'block';
-    }
-    if (window.markSplashShown) window.markSplashShown();
+    const b = $('boot');
+    if (b) b.style.display = 'none';
+    const m = $('main');
+    if (m) m.style.display = 'block';
   } catch (e) {}
-}
-
-// аватар компании с подстраховкой: если модуль аватарок ещё не загрузился,
-// рисуем цветную заглушку с инициалом, а не роняем весь рендер
-function companyAvatarSafe(c) {
-  try {
-    if (typeof avatarHtml === 'function' && typeof avFor === 'function') {
-      return avatarHtml(avFor('company', c.id), c.name, 'md');
-    }
-  } catch (e) {}
-  return '<span class="avatar av-md"><span class="av-letter">' + esc(initialsFor(c.name)) + '</span></span>';
 }
 
 function renderCompanies() {
@@ -36,7 +24,7 @@ function renderCompanies() {
     box.innerHTML = state.companies.map(c =>
       '<div class="row">' +
         '<a class="row-title av-wrap" href="./company.html?id=' + encodeURIComponent(c.id) + '">' +
-          companyAvatarSafe(c) +
+          avatarHtml(avFor('company', c.id), c.name, 'md') +
           '<span>' + esc(c.name) + '</span>' +
         '</a>' +
         (c.owner ? '<span class="muted">' + esc(c.owner) + '</span>' : '') +
@@ -111,55 +99,56 @@ async function createCompany() {
   } finally {
     setLoading(false);
     unblock();
-    renderCompanies();
+    try { renderCompanies(); } catch (e) {}
   }
 }
 
 // кэш рисуем мгновенно и СРАЗУ снимаем загрузочный экран,
-// сеть лишь тихо обновляет данные (stale-while-revalidate).
-// Кнопка ↻ (force) пропускает кэш и тянет данные только с сервера.
+// сеть лишь тихо обновляет данные (stale-while-revalidate)
 async function loadCompanies() {
-  let forced = false;
-  try {
-    forced = !!(window.isForceRefresh && window.isForceRefresh());
-    if (forced && window.clearForceRefresh) window.clearForceRefresh();
-  } catch (e) {}
-
+  const force = !!(window.isForceRefresh && isForceRefresh());
   let cached = null;
-  try { cached = (window.Cache && Cache.store) ? Cache.store.peek('companies') : null; }
-  catch (e) { cached = null; }
-
-  if (!forced && cached && cached.length) {
-    try {
-      state.companies = cached;
-      renderCompanies();
-      setLoading(false);
-      unblock(); /* главный экран виден до ответа сети */
-    } catch (e) {
-      unblock();
-      renderCompanies();
-    }
+  try {
+    cached = (window.Cache && Cache.store) ? Cache.store.peek('companies') : null;
+  } catch (e) {}
+  if (!force && cached && cached.length) {
+    state.companies = cached;
+    try { renderCompanies(); } catch (e) {}
+    setLoading(false);
+    unblock(); /* главный экран виден до ответа сети */
   }
   setLoading(true);
   try {
     const d = await api('getCompanies');
     state.companies = d.companies || [];
-    try { Cache.store.set('companies', state.companies); } catch (e) {}
+    Cache.store.set('companies', state.companies);
     setMsg('');
   } catch (e) {
-    if (!forced && cached && cached.length) setMsg('Нет связи — показаны сохранённые данные');
+    if (cached && cached.length) setMsg('Нет связи — показаны сохранённые данные');
     else setMsg('Ошибка: ' + e.message, true);
   } finally {
     setLoading(false);
     unblock();
-    renderCompanies();
+    try { renderCompanies(); } catch (e) {}
   }
 }
 
 (async function () {
-  setTimeout(unblock, 15000); /* страховка: страница развернётся, даже если что-то выше упало */
-  try { await initPage(); } catch (e) { unblock(); }
-  loadCompanies();
+  /* стакан: если в этом запуске он уже показывался — прячем загрузочный экран
+     сразу и синхронно, до любых сетевых вызовов; иначе запоминаем, что показан */
+  try {
+    const already = (window.hideBootIfSplashShown && hideBootIfSplashShown()) || false;
+    if (!already && window.markSplashShown) markSplashShown();
+  } catch (e) {}
+  /* страховка: главный экран развернётся, даже если что-то выше упало */
+  setTimeout(unblock, 15000);
+  try { await initPage(); } catch (e) {}
+  try {
+    await loadCompanies();
+  } catch (e) {
+    unblock();
+    try { renderCompanies(); } catch (e2) {}
+  }
   try { loadAvatars('').then(function () { renderCompanies(); }); } catch (e) {}
 })();
 window.avatarsChanged = function () { renderCompanies(); };
