@@ -1,5 +1,5 @@
 'use strict';
-/* Справка «Должок!»: кнопка «?» в шапке, окно с дисклеймером и инструкцией (v2) */
+/* Справка «Должок!»: кнопка «?» в шапке, окно с дисклеймером и инструкцией (v3) */
 (function () {
   function esc(s) {
     return String(s === undefined || s === null ? '' : s)
@@ -27,6 +27,9 @@
     '.help-modal h3{margin:0 0 12px;font-size:19px;color:#2c3a2f;}',
     '.help-disclaimer p{margin:0 0 10px;font-size:14px;line-height:1.5;color:#3c4a3f;}',
     '.help-disclaimer ul{margin:0 0 10px;padding-left:20px;font-size:14px;line-height:1.5;color:#3c4a3f;}',
+    '.help-alisa-line{display:flex;align-items:center;gap:6px;}',
+    '.help-alisa-line svg{width:20px;height:20px;flex:0 0 auto;border-radius:50%;',
+      'box-shadow:0 1px 3px rgba(30,42,33,.2);}',
     '.help-open-instr{display:block;margin:14px auto 0;padding:10px 18px;border:0;border-radius:10px;',
       'background:#5a9e6f;color:#fff;font:inherit;font-size:15px;font-weight:600;cursor:pointer;}',
     '.help-open-instr:hover{background:#519166;}',
@@ -61,34 +64,57 @@
     return 'hsl(' + (h % 360) + ',55%,45%)';
   }
 
-  /* Пробуем взять аватар автора через VK API — тем же способом, каким шапка
-     берёт аватар пользователя. Порядок попыток:
-     1) vk-bridge (VKWebAppCallAPIMethod), 2) глобальная обёртка window.api. */
+  /* Логотип Алисы — встроенный SVG, работает без сети */
+  function alisaLogoSvg() {
+    return '<svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg" aria-label="Алиса">' +
+      '<defs><linearGradient id="dolzhok-alisa-grad" x1="0" y1="1" x2="1" y2="0">' +
+      '<stop offset="0" stop-color="#ff3fd8"/><stop offset="1" stop-color="#5b4cf5"/>' +
+      '</linearGradient></defs>' +
+      '<circle cx="50" cy="50" r="48" fill="url(#dolzhok-alisa-grad)"/>' +
+      '<path d="M50 36 L71 64 L29 64 Z" fill="#fff" stroke="#fff" stroke-width="14" ' +
+      'stroke-linejoin="round"/></svg>';
+  }
+
+  /* Аватар автора: VK API users.get по фиксированному профилю dimonos.
+     Пробуем vk-bridge под любыми глобальными именами, затем обёртку window.api.
+     Если ни один способ не найден — сообщаем в консоль, остаётся цветная заглушка. */
   function tryFetchAuthorPhoto(done) {
     var params = { user_ids: AUTHOR_ID, fields: 'photo_200', v: '5.131' };
+    var settled = false;
     function finish(r) {
+      if (settled) return; settled = true;
       try {
         var u = r && r.response && r.response[0];
         done(u && u.photo_200 ? u.photo_200 : null);
       } catch (e) { done(null); }
     }
-    try {
-      var b = window.vkBridge || (window.vk && window.vk.Bridge);
-      if (b && typeof b.send === 'function') {
-        b.send('VKWebAppCallAPIMethod',
-          { method: 'users.get', params: params, request_id: 'dolzhok-help-author' })
-          .then(finish)
-          .catch(function () { done(null); });
-        return;
+    function fail() { if (!settled) { settled = true; done(null); } }
+
+    var candidates = [window.vkBridge, window.bridge, window.vk && window.vk.Bridge];
+    for (var i = 0; i < candidates.length; i++) {
+      var b = candidates[i];
+      if (!b) continue;
+      var owner = b, send = b.send;
+      if (typeof send !== 'function') {
+        owner = b.default; send = owner && owner.send;
       }
-    } catch (e1) {}
+      if (typeof send !== 'function') continue;
+      try {
+        send.call(owner, 'VKWebAppCallAPIMethod',
+          { method: 'users.get', params: params, request_id: 'dolzhok-help-author' })
+          .then(finish, fail);
+        return;
+      } catch (e1) {}
+    }
     try {
       if (typeof window.api === 'function') {
         window.api('users.get', params, finish);
         return;
       }
     } catch (e2) {}
-    done(null);
+    console.warn('help.js: аватар автора не загрузился — не найден способ вызвать VK API ' +
+      '(vk-bridge или window.api). Проверьте, как определена fetchProfile.');
+    fail();
   }
 
   function loadAuthorAvatar() {
@@ -130,6 +156,7 @@
           '</ul>' +
           '<p>Данные вводятся самими участниками. При добавлении человека из ВК уведомление ему ' +
           'не приходит.</p>' +
+          '<p class="help-alisa-line">Приложение создано благодаря Алисе ' + alisaLogoSvg() + '</p>' +
           '<p class="help-author-line">Нашли ошибку или хотите предложить что-то — напишите автору: ' +
           '<a class="help-author-avatar" id="help-author-avatar" href="' + AUTHOR_URL + '" ' +
           'target="_blank" rel="noopener" title="Написать автору" ' +
