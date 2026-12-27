@@ -5,12 +5,29 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Посиделки — компании</title>
 <link rel="stylesheet" href="./style.css?v=23">
+  <style>
+    /* заставка-стакан: самодостаточные стили, не зависят от style.css */
+    #boot{position:fixed;inset:0;z-index:999;background:#f2f6ee;
+      display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;}
+    #boot .b-title{font-size:24px;font-weight:700;color:#5a9e6f;}
+    #boot .spinner{width:34px;height:34px;border:3px solid #dbe7d4;border-top-color:#5a9e6f;
+      border-radius:50%;animation:bspin .9s linear infinite;}
+    @keyframes bspin{to{transform:rotate(360deg);}}
+    #boot .b-track{width:210px;height:8px;background:#dbe7d4;border-radius:6px;overflow:hidden;}
+    #boot .b-bar{height:100%;width:0%;background:linear-gradient(90deg,#5a9e6f,#7a9a6d);
+      border-radius:6px;transition:width .1s linear;}
+    #boot .b-pct{font-size:13px;color:#7a8a7c;}
+  </style>
 </head>
 <body>
   <div id="msg" class="msg"></div>
-  <!-- Главный экран: загрузочного экрана нет, #main виден всегда —
-       пустая страница после заставки невозможна в принципе. -->
-  <div id="main">
+  <div id="boot">
+    <div class="b-title">Должок!</div>
+    <div class="spinner"></div>
+    <div class="b-track"><div class="b-bar" id="boot-bar"></div></div>
+    <div class="b-pct" id="boot-pct">0%</div>
+  </div>
+  <div id="main" style="display:none">
     <div class="card">
       <div class="hrow">
         <h2>Мои компании</h2>
@@ -27,15 +44,26 @@
     </div>
   </div>
 
+  <!-- Предохранитель на случай, если page-скрипты не стартуют вообще:
+       через 10 секунд экран откроется при любых обстоятельствах -->
+  <script>
+  setTimeout(function () {
+    var b = document.getElementById('boot');
+    if (b) b.style.display = 'none';
+    var m = document.getElementById('main');
+    if (m) m.style.display = '';
+  }, 10000);
+  </script>
+
   <script src="browser.min.js?v=1"></script>
   <script src="core.js?v=9"></script>
   <script src="cache.js?v=9"></script>
   <script src="vk-auth.js?v=2"></script>
   <script src="photos.js?v=2"></script>
-  <script src="ui.js?v=14"></script>
+  <script src="ui.js?v=15"></script>
   <script src="avatars.js?v=10"></script>
   <script src="instructions.js?v=3"></script>
   <script src="help.js?v=7"></script>
-  <script src="companies.js?v=33"></script>
+  <script src="companies.js?v=34"></script>
 </body>
 </html>

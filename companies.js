@@ -1,23 +1,30 @@
-/* companies.js (v33): главный экран живёт на companies.html.
-   Заставка «стакан» — отдельная страница index.html: она показывается один
-   раз при запуске и сама переходит сюда, поэтому никаких флагов показа
-   больше не нужно. #main виден всегда — пустая страница невозможна.
-   Принудительное обновление: параметр ?force=1 в адресе (ставит заставка). */
-console.log('dolzhok: companies — cache-first активен');
+'use strict';
+
+/* companies.js (v34): главный экран на companies.html.
+   Стакан (заставка с прогрессом) живёт здесь и показывается только при
+   свежем входе в приложение. Решают document.referrer и тип навигации —
+   никаких флагов в хранилищах:
+   - пришёл с company.html / event.html / index.html — стакан не нужен;
+   - возврат «назад» (навигация back_forward) — тоже нет;
+   - ?force=1 (кнопка обновления) — стакан уже был на index.html, здесь нет;
+   - иначе это свежий запуск — показываем стакан и грузим данные по сети. */
+console.log('dolzhok: companies v34 — стакан при свежем входе');
 let ready = false;
+let splashPending = false;
 const state = { companies: [] };
 
-function unblock() {
-  if (ready) return;
-  ready = true;
+function showMain() {
   const b = $('boot');
   if (b) b.style.display = 'none';
   const m = $('main');
-  if (m) m.style.display = ''; /* показываем главный экран — это и был пропавший шаг */
-  /* заставка показана — запоминаем до конца запуска приложения */
-  if (window.markSplashShown) window.markSplashShown();
+  if (m) m.style.display = '';
 }
-
+function unblock() {
+  if (ready) return;
+  if (splashPending) return; /* стакан сам откроет экран в свой момент */
+  ready = true;
+  showMain();
+}
 function showListError(e) {
   const box = $('company-list');
   if (box) box.innerHTML = '<div class="empty">Не удалось отрисовать список: ' + esc(e && e.message ? e.message : e) + '</div>';
@@ -116,10 +123,64 @@ async function createCompany() {
   }
 }
 
-// кэш рисуем мгновенно и СРАЗУ снимаем загрузочный экран,
-// сеть лишь тихо обновляет данные (stale-while-revalidate)
+/* --- Решение о показе стакана: по referrer и типу навигации --- */
+function decideSplash() {
+  let ref = '';
+  try { ref = String(document.referrer || ''); } catch (e) {}
+  let navType = 'navigate';
+  try {
+    const nav = (window.performance && performance.getEntriesByType) ? performance.getEntriesByType('navigation') : null;
+    if (nav && nav[0] && nav[0].type) navType = nav[0].type;
+  } catch (e) {}
+  const fromScreens = /company\.html|event\.html|index\.html/i.test(ref);
+  let force = false;
+  try { force = /[?&]force=1/.test(location.search); } catch (e) {}
+  return !force && !fromScreens && navType !== 'back_forward' && navType !== 'reload';
+}
+
+/* --- Стакан: анимация 0 → 90%, на приходе данных — рывок до 100% и открытие --- */
+function startSplashFlow() {
+  splashPending = true;
+  const bar = $('boot-bar');
+  const pct = $('boot-pct');
+  let val = 0;
+  let arrived = false;
+  let finished = false;
+  function draw() {
+    try {
+      if (bar) bar.style.width = Math.round(val) + '%';
+      if (pct) pct.textContent = Math.round(val) + '%';
+    } catch (e) {}
+  }
+  draw();
+  const iv = setInterval(function () {
+    if (finished) { clearInterval(iv); return; }
+    if (arrived) {
+      val = Math.min(100, val + 8);
+      draw();
+      if (val >= 100) {
+        finished = true;
+        clearInterval(iv);
+        setTimeout(function () {
+          splashPending = false;
+          ready = true;
+          showMain();
+        }, 250);
+      }
+    } else {
+      val += (90 - val) * 0.08;
+      draw();
+    }
+  }, 50);
+  window.__splashData = function () { arrived = true; };
+  /* жёсткий предел: даже если сеть молчит — через 8 секунд показываем экран */
+  setTimeout(function () { arrived = true; }, 8000);
+}
+
+// в режиме стакана грузим сразу из сети (это и есть «загрузка данных»),
+// в обычном режиме — кэш мгновенно, сеть тихо обновляет (stale-while-revalidate)
 async function loadCompanies() {
-  const force = window.isForceRefresh ? window.isForceRefresh() : false;
+  const force = !!(window.isForceRefresh && window.isForceRefresh()) || !!window.__splashMode;
   let cached = null;
   try {
     if (window.Cache && Cache.store && Cache.store.peek) cached = Cache.store.peek('companies');
@@ -129,7 +190,7 @@ async function loadCompanies() {
     state.companies = cached;
     safeRender();
     setLoading(false);
-    unblock(); /* главный экран виден до ответа сети */
+    unblock();
   }
   setLoading(true);
   try {
@@ -137,34 +198,41 @@ async function loadCompanies() {
     state.companies = d.companies || [];
     try { Cache.store.set('companies', state.companies); } catch (e) {}
     setMsg('');
-    try {
-      if (force && /[?&]force=1/.test(location.search)) {
-        const u = new URL(location.href);
-        u.searchParams.delete('force');
-        history.replaceState(null, '', u.pathname + (u.search || ''));
-      }
-    } catch (e) {}
   } catch (e) {
     if (cached && cached.length) setMsg('Нет связи — показаны сохранённые данные');
-    else setMsg('Ошибка: ' + e.message, true);
+    else setMsg('Ошибка: ' + (e && e.message ? e.message : e), true);
   } finally {
     setLoading(false);
+    try { if (window.__splashData) window.__splashData(); } catch (e) {}
     unblock();
     safeRender();
   }
+  /* снятие ?force=1 с адреса, чтобы перезагрузка страницы не считалась обновлением */
+  try {
+    if (/[?&]force=1/.test(location.search)) {
+      const u = new URL(location.href);
+      u.searchParams.delete('force');
+      history.replaceState(null, '', u.pathname + (u.search || ''));
+    }
+  } catch (e) {}
 }
 
 (async function () {
-  /* главный экран виден с первой миллисекунды — что бы ни случилось ниже,
-     пустой страницы не будет: список или сообщение об ошибке */
+  let splash = false;
+  try { splash = decideSplash(); } catch (e) { splash = false; }
+  window.__splashMode = splash;
+  const main = $('main');
+  const boot = $('boot');
   try {
-    const m = $('main');
-    if (m) m.style.display = '';
-    const b = $('boot');
-    if (b) b.style.display = 'none'; /* на всякий случай, если страница ещё старая */
+    if (main) main.style.display = splash ? 'none' : '';
+    if (boot && !splash) boot.style.display = 'none';
   } catch (e) {}
-  /* страховка номер один: как бы ни завершились шаги ниже, экран открыт */
-  setTimeout(unblock, 8000);
+  /* предохранитель: как бы ни пошло дальше — экран откроется */
+  setTimeout(function () {
+    splashPending = false;
+    unblock();
+  }, 9000);
+  if (splash) startSplashFlow();
   try {
     await initPage();
   } catch (e) {
