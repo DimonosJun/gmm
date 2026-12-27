@@ -1,6 +1,6 @@
 'use strict';
 
-/* ===== Должок! — общий интерфейс: шапка, сообщения, кэш, стили (v10, build 2026-12-27) ===== */
+/* ===== Должок! — общий интерфейс: шапка, сообщения, кэш, стили (v11, build 2026-12-27) ===== */
 /* ---------- 6. Мелкая обвязка, которой пользуются все экраны ---------- */
 window.$ = window.$ || function (id) { return document.getElementById(id); };
 function esc(s) {
@@ -37,16 +37,29 @@ function cacheDel(key) {
 }
 
 /* ---------- Заставка «стакан»: один раз за запуск приложения ---------- */
-/* sessionStorage в вебвью ВК не переживает переходы между страницами,
-   поэтому основная метка — localStorage с временем последнего показа:
-   если стакан уже показывался в последние SPLASH_WINDOW_MS минут,
-   повторно не показываем. sessionStorage и window.name остаются
-   быстрыми страховками там, где они работают. */
+/* Хранилища браузера (sessionStorage/localStorage) в вебвью ВК ненадёжны:
+   их может стирать или изолировать при переходах между страницами.
+   Поэтому основной флаг — метка ?inapp=1 в адресе страницы:
+   она проставляется в историю навигации после показа стакана и
+   дотягивается до всех внутренних ссылок перехватчиком кликов.
+   Хранилища остаются дополнительными страховками, где они работают. */
 const SPLASH_KEY = 'dolzhokSplashShown';
 const SPLASH_TS_KEY = 'dolzhokSplashAt';
 const SPLASH_FORCE_KEY = 'dolzhokSplashForce';
 const REFRESH_KEY = 'dolzhokForceRefresh';
+const INAPP_FLAG = 'inapp=1';
 const SPLASH_WINDOW_MS = 15 * 60 * 1000; // окно 15 минут
+
+function urlHasInapp() {
+  try { return location.search.indexOf(INAPP_FLAG) !== -1; } catch (e) { return false; }
+}
+
+/* Добавить метку «внутри приложения» к ссылке, если её там нет. */
+window.withInapp = function (u) {
+  const s = String(u || '');
+  if (!s || s.indexOf('inapp=') !== -1) return s;
+  return s + (s.indexOf('?') === -1 ? '?' : '&') + INAPP_FLAG;
+};
 
 function splashAlreadyShown() {
   try { if (sessionStorage.getItem(SPLASH_KEY) === '1') return true; } catch (e) {}
@@ -62,6 +75,13 @@ function markSplashShown() {
   try { localStorage.setItem(SPLASH_TS_KEY, now); } catch (e) {}
   try { sessionStorage.setItem(SPLASH_KEY, '1'); } catch (e) {}
   try { window.name = SPLASH_KEY + ':' + now; } catch (e) {}
+  /* помечаем текущий адрес и запись истории: возврат «назад»
+     и любые переходы дальше увидят метку без всяких хранилищ */
+  try {
+    if (!urlHasInapp() && window.history && history.replaceState) {
+      history.replaceState(null, '', window.withInapp(location.href));
+    }
+  } catch (e) {}
 }
 window.splashAlreadyShown = splashAlreadyShown;
 window.markSplashShown = markSplashShown;
@@ -76,10 +96,13 @@ window.hideBootIfSplashShown = function () {
     force = localStorage.getItem(SPLASH_FORCE_KEY) === '1';
     if (force) localStorage.removeItem(SPLASH_FORCE_KEY);
   } catch (e) {}
-  if (force || !splashAlreadyShown()) return false;
-  const b = document.getElementById('boot');
-  if (b) b.style.display = 'none';
-  return true;
+  if (force) return false;
+  if (urlHasInapp() || splashAlreadyShown()) {
+    const b = document.getElementById('boot');
+    if (b) b.style.display = 'none';
+    return true;
+  }
+  return false;
 };
 
 /* Свежий флаг принудительного обновления (живёт 10 секунд): страницы,
@@ -90,6 +113,44 @@ window.isForceRefresh = function () {
     return !!t && (Date.now() - t) < 10000;
   } catch (e) { return false; }
 };
+
+/* Перехватчик кликов: любой внутренний переход по ссылке получает
+   метку ?inapp=1 — работает и для ссылок, нарисованных другими файлами. */
+function wireInternalLinks() {
+  document.addEventListener('click', function (e) {
+    const t = e.target;
+    const a = (t && t.closest) ? t.closest('a[href]') : null;
+    if (!a) return;
+    let href = '';
+    try { href = a.getAttribute('href') || ''; } catch (err) { return; }
+    if (!href || href.indexOf('#') === 0) return;
+    if (/^(mailto:|tel:|javascript:)/i.test(href)) return;
+    if (/^https?:/i.test(href)) {
+      try {
+        const u = new URL(href, location.href);
+        if (u.origin !== location.origin) return; // внешние ссылки не трогаем
+        href = u.pathname + u.search + u.hash;
+      } catch (err) { return; }
+    }
+    if (!/\.html(\?|$)/.test(href)) return; // только переходы между страницами
+    a.setAttribute('href', window.withInapp(href));
+  }, true);
+}
+
+/* Блоки-«гармошки» (<details>): на загрузке страницы задать, что раскрыто.
+   Передаём список заголовков, которые должны быть раскрыты, остальные закрываем. */
+function applyBlockDefaults(openTitles) {
+  try {
+    const ds = document.querySelectorAll('details');
+    Array.prototype.forEach.call(ds, function (d) {
+      const sum = d.querySelector('summary');
+      const t = ((sum ? sum.textContent : '') || '').replace(/\s+/g, ' ').trim();
+      const wantOpen = (openTitles || []).some(function (x) { return t.indexOf(x) !== -1; });
+      d.open = wantOpen;
+    });
+  } catch (e) {}
+}
+window.applyBlockDefaults = applyBlockDefaults;
 
 /* ---------- 3. Шапка «Должок! ☝️» ---------- */
 function initialsFor(name) {
@@ -137,6 +198,8 @@ function forceRefresh() {
   } catch (e) {}
   try { sessionStorage.removeItem(SPLASH_KEY); } catch (e) {}
   try { window.name = ''; } catch (e) {}
+  /* метку inapp не снимаем: она нужна истории «назад», а стакан
+     покажет флаг принудительного обновления */
   location.reload();
 }
 
@@ -235,6 +298,20 @@ window.isFresh = isFresh;
 async function initPage() {
   injectStyles();
   buildHeader();
+  wireInternalLinks();
+  /* блоки-«гармошки»: на странице компании раскрыты «Встречи»,
+     на странице встречи — «Расчёт», остальные блоки закрыты */
+  const p = location.pathname;
+  if (/company\.html/.test(p)) applyBlockDefaults(['Встречи']);
+  else if (/event\.html/.test(p)) applyBlockDefaults(['Расчёт']);
+  /* диагностика хранилищ: если вернётся fail — они в этой среде недоступны,
+     флаг стакана тогда держит только метка в адресе */
+  try {
+    let sOK = 'fail', lOK = 'fail';
+    try { sessionStorage.setItem('dolzhokProbe', '1'); sessionStorage.removeItem('dolzhokProbe'); sOK = 'ok'; } catch (e) {}
+    try { localStorage.setItem('dolzhokProbe', '1'); localStorage.removeItem('dolzhokProbe'); lOK = 'ok'; } catch (e) {}
+    console.log('dolzhok ui v11: sessionStorage=' + sOK + ', localStorage=' + lOK + ', inapp=' + urlHasInapp());
+  } catch (e) {}
   fetchProfile(); // имя и фото приходят фоном, но страницы умеют дожидаться (whenProfileReady)
 }
 

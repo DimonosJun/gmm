@@ -1,18 +1,17 @@
-/* companies.js: cache-first — кэш на экран мгновенно, сеть обновляет в фоне */
-/* v30, build 2026-12-27: отказоустойчивый старт, стакан один раз за запуск */
-console.log('dolzhok: companies — cache-first активен (v30)');
+/* companies.js (v31): cache-first — кэш на экран мгновенно, сеть обновляет в фоне.
+   Стакан показывается один раз за запуск приложения: при повторных заходах
+   на главную загрузочный экран прячется сразу (ui.js: hideBootIfSplashShown).
+   Переходы внутри приложения помечаются ?inapp=1 (ui.js: withInapp). */
+console.log('dolzhok: companies — cache-first активен');
 let ready = false;
 const state = { companies: [] };
 
 function unblock() {
   if (ready) return;
   ready = true;
-  try {
-    const b = $('boot');
-    if (b) b.style.display = 'none';
-    const m = $('main');
-    if (m) m.style.display = 'block';
-  } catch (e) {}
+  $('boot').style.display = 'none';
+  /* заставка показана — запоминаем до конца запуска приложения */
+  if (window.markSplashShown) window.markSplashShown();
 }
 
 function renderCompanies() {
@@ -91,7 +90,8 @@ async function createCompany() {
       Cache.store.set('companies', state.companies);
     }
     if (d && d.id) {
-      location.href = './company.html?id=' + encodeURIComponent(d.id);
+      const go = './company.html?id=' + encodeURIComponent(d.id);
+      location.href = window.withInapp ? window.withInapp(go) : go;
       return;
     }
   } catch (e) {
@@ -99,21 +99,17 @@ async function createCompany() {
   } finally {
     setLoading(false);
     unblock();
-    try { renderCompanies(); } catch (e) {}
+    renderCompanies();
   }
 }
 
 // кэш рисуем мгновенно и СРАЗУ снимаем загрузочный экран,
 // сеть лишь тихо обновляет данные (stale-while-revalidate)
 async function loadCompanies() {
-  const force = !!(window.isForceRefresh && isForceRefresh());
-  let cached = null;
-  try {
-    cached = (window.Cache && Cache.store) ? Cache.store.peek('companies') : null;
-  } catch (e) {}
-  if (!force && cached && cached.length) {
+  const cached = (window.Cache && Cache.store) ? Cache.store.peek('companies') : null;
+  if (cached && cached.length) {
     state.companies = cached;
-    try { renderCompanies(); } catch (e) {}
+    renderCompanies();
     setLoading(false);
     unblock(); /* главный экран виден до ответа сети */
   }
@@ -129,26 +125,17 @@ async function loadCompanies() {
   } finally {
     setLoading(false);
     unblock();
-    try { renderCompanies(); } catch (e) {}
+    renderCompanies();
   }
 }
 
 (async function () {
-  /* стакан: если в этом запуске он уже показывался — прячем загрузочный экран
-     сразу и синхронно, до любых сетевых вызовов; иначе запоминаем, что показан */
-  try {
-    const already = (window.hideBootIfSplashShown && hideBootIfSplashShown()) || false;
-    if (!already && window.markSplashShown) markSplashShown();
-  } catch (e) {}
-  /* страховка: главный экран развернётся, даже если что-то выше упало */
-  setTimeout(unblock, 15000);
-  try { await initPage(); } catch (e) {}
-  try {
-    await loadCompanies();
-  } catch (e) {
-    unblock();
-    try { renderCompanies(); } catch (e2) {}
-  }
-  try { loadAvatars('').then(function () { renderCompanies(); }); } catch (e) {}
+  await initPage();
+  /* стакан — один раз за запуск: если заставка в этом запуске уже была,
+     прячем загрузочный экран сразу, список компаний подтянется из кэша */
+  if (window.hideBootIfSplashShown) window.hideBootIfSplashShown();
+  loadCompanies();
+  loadAvatars('').then(function () { renderCompanies(); });
+  setTimeout(unblock, 20000);
 })();
 window.avatarsChanged = function () { renderCompanies(); };
