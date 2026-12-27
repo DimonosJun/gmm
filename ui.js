@@ -1,6 +1,6 @@
 'use strict';
 
-/* ===== Должок! — общий интерфейс: шапка, сообщения, кэш, стили (v9, build 2026-12-27) ===== */
+/* ===== Должок! — общий интерфейс: шапка, сообщения, кэш, стили (v10, build 2026-12-27) ===== */
 /* ---------- 6. Мелкая обвязка, которой пользуются все экраны ---------- */
 window.$ = window.$ || function (id) { return document.getElementById(id); };
 function esc(s) {
@@ -36,50 +36,60 @@ function cacheDel(key) {
   try { sessionStorage.removeItem('dolzhokCache:' + key); } catch (e) {}
 }
 
-/* ---------- Заставка («стакан»): показывается один раз за запуск приложения ---------- */
-/* Флаг живёт в sessionStorage сеанса; если хранилище в вебвью недоступно,
-   дублируем метку в window.name — она переживает переходы внутри той же вкладки. */
-var SPLASH_FLAG = 'dolzhokSplashShown';
+/* ---------- Заставка «стакан»: один раз за запуск приложения ---------- */
+/* sessionStorage в вебвью ВК не переживает переходы между страницами,
+   поэтому основная метка — localStorage с временем последнего показа:
+   если стакан уже показывался в последние SPLASH_WINDOW_MS минут,
+   повторно не показываем. sessionStorage и window.name остаются
+   быстрыми страховками там, где они работают. */
+const SPLASH_KEY = 'dolzhokSplashShown';
+const SPLASH_TS_KEY = 'dolzhokSplashAt';
+const SPLASH_FORCE_KEY = 'dolzhokSplashForce';
+const REFRESH_KEY = 'dolzhokForceRefresh';
+const SPLASH_WINDOW_MS = 15 * 60 * 1000; // окно 15 минут
+
 function splashAlreadyShown() {
-  try { if (sessionStorage.getItem(SPLASH_FLAG) === '1') return true; } catch (e) {}
-  try { if (window.name === SPLASH_FLAG) return true; } catch (e) {}
+  try { if (sessionStorage.getItem(SPLASH_KEY) === '1') return true; } catch (e) {}
+  try { if ((window.name || '').indexOf(SPLASH_KEY) === 0) return true; } catch (e) {}
+  try {
+    const t = parseInt(localStorage.getItem(SPLASH_TS_KEY), 10);
+    if (t > 0 && (Date.now() - t) < SPLASH_WINDOW_MS) return true;
+  } catch (e) {}
   return false;
 }
 function markSplashShown() {
-  try { sessionStorage.setItem(SPLASH_FLAG, '1'); } catch (e) {}
-  try { window.name = SPLASH_FLAG; } catch (e) {}
+  const now = String(Date.now());
+  try { localStorage.setItem(SPLASH_TS_KEY, now); } catch (e) {}
+  try { sessionStorage.setItem(SPLASH_KEY, '1'); } catch (e) {}
+  try { window.name = SPLASH_KEY + ':' + now; } catch (e) {}
 }
-function hideBootIfSplashShown() {
-  if (!splashAlreadyShown()) return false;
+window.splashAlreadyShown = splashAlreadyShown;
+window.markSplashShown = markSplashShown;
+
+/* Прятать ли загрузочный экран при старте страницы.
+   Возвращает true, если экран спрятан (заставка уже показывалась).
+   Принудительное обновление (кнопка ↻) отменяет «один раз»: стакан
+   покажется снова, чтобы было видно, что данные обновляются. */
+window.hideBootIfSplashShown = function () {
+  let force = false;
+  try {
+    force = localStorage.getItem(SPLASH_FORCE_KEY) === '1';
+    if (force) localStorage.removeItem(SPLASH_FORCE_KEY);
+  } catch (e) {}
+  if (force || !splashAlreadyShown()) return false;
   const b = document.getElementById('boot');
   if (b) b.style.display = 'none';
   return true;
-}
+};
 
-/* Метка принудительного обновления: кнопка ↻ ставит её, экраны за 15 секунд
-   успевают прочитать и пропустить кэш. Читается один раз — и снимается. */
-function isForceRefresh() {
+/* Свежий флаг принудительного обновления (живёт 10 секунд): страницы,
+   которые экономят сеть по isFresh, при нём всё равно ходят в сеть. */
+window.isForceRefresh = function () {
   try {
-    const t = Number(sessionStorage.getItem('dolzhokForceRefresh') || 0);
-    sessionStorage.removeItem('dolzhokForceRefresh');
-    if (t && (Date.now() - t) < 15000) return true;
-  } catch (e) {}
-  return false;
-}
-
-/* Блоки-«гармошки» (<details>): на загрузке страницы задать, что раскрыто.
-   Передаём список заголовков, которые должны быть раскрыты, остальные закрываем. */
-function applyBlockDefaults(openTitles) {
-  try {
-    const ds = document.querySelectorAll('details');
-    Array.prototype.forEach.call(ds, function (d) {
-      const sum = d.querySelector('summary');
-      const t = ((sum ? sum.textContent : '') || '').replace(/\s+/g, ' ').trim();
-      const wantOpen = (openTitles || []).some(function (x) { return t.indexOf(x) !== -1; });
-      d.open = wantOpen;
-    });
-  } catch (e) {}
-}
+    const t = parseInt(localStorage.getItem(REFRESH_KEY), 10);
+    return !!t && (Date.now() - t) < 10000;
+  } catch (e) { return false; }
+};
 
 /* ---------- 3. Шапка «Должок! ☝️» ---------- */
 function initialsFor(name) {
@@ -117,22 +127,30 @@ window.__mePhotoFail = function (img) {
   dropToLetter();
 };
 
+/* Кнопка ↻ в шапке: показывает стакан и перезагружает страницу —
+   данные тянутся с сервера заново, минуя свежий кэш. */
+function forceRefresh() {
+  try {
+    localStorage.setItem(SPLASH_FORCE_KEY, '1');
+    localStorage.setItem(REFRESH_KEY, String(Date.now()));
+    localStorage.removeItem(SPLASH_TS_KEY);
+  } catch (e) {}
+  try { sessionStorage.removeItem(SPLASH_KEY); } catch (e) {}
+  try { window.name = ''; } catch (e) {}
+  location.reload();
+}
+
 function buildHeader() {
   if (document.querySelector('.app-header')) return;
   const h = document.createElement('div');
   h.className = 'app-header';
   h.innerHTML =
-    '<button class="app-refresh" type="button" title="Обновить данные">\u21bb</button>' +
+    '<button class="app-refresh" type="button" title="Обновить">\u21bb</button>' +
     '<span class="app-title">Должок! ☝️</span>' +
     '<span class="app-avatar" id="vk-me">' + meAvatarHtml() + '</span>';
   document.body.insertBefore(h, document.body.firstChild);
-  const ref = h.querySelector('.app-refresh');
-  if (ref) ref.addEventListener('click', function () {
-    try { sessionStorage.removeItem(SPLASH_FLAG); } catch (e) {}
-    try { window.name = ''; } catch (e) {}
-    try { sessionStorage.setItem('dolzhokForceRefresh', String(Date.now())); } catch (e) {}
-    location.reload();
-  });
+  const rf = h.querySelector('.app-refresh');
+  if (rf) rf.addEventListener('click', forceRefresh);
   updateHeaderAvatar();
 }
 function updateHeaderAvatar() {
@@ -150,12 +168,14 @@ function injectStyles() {
     '.app-title{margin:0 auto;font-size:22px;font-weight:700;color:#fff;white-space:nowrap;',
       'background:linear-gradient(90deg,#5a9e6f,#7a9a6d);padding:4px 14px;border-radius:10px;',
       'box-shadow:0 2px 6px rgba(58,110,70,.25);}',
-    '.app-refresh{background:linear-gradient(90deg,#5a9e6f,#7a9a6d);color:#fff;border:0;border-radius:10px;',
-      'padding:6px 13px;font-size:18px;line-height:1;cursor:pointer;box-shadow:0 2px 6px rgba(58,110,70,.25);}',
+    '.app-refresh{background:linear-gradient(90deg,#5a9e6f,#7a9a6d);color:#fff;border:0;cursor:pointer;',
+      'font-size:18px;line-height:1;padding:6px 13px;border-radius:10px;flex:0 0 auto;',
+      'box-shadow:0 2px 6px rgba(58,110,70,.25);}',
     '.app-refresh:hover{background:linear-gradient(90deg,#519166,#6f8f62);box-shadow:0 3px 8px rgba(58,110,70,.3);}',
-    '.app-header .help-btn{background:linear-gradient(90deg,#5a9e6f,#7a9a6d);color:#fff;border-radius:10px;',
-      'font-size:18px;box-shadow:0 2px 6px rgba(58,110,70,.25);}',
-    '.app-header .help-btn:hover{background:linear-gradient(90deg,#519166,#6f8f62);box-shadow:none;color:#fff;}',
+    '.app-header .help-btn{background:linear-gradient(90deg,#5a9e6f,#7a9a6d);color:#fff;border:0;',
+      'border-radius:10px;font-size:18px;box-shadow:0 2px 6px rgba(58,110,70,.25);}',
+    '.app-header .help-btn:hover{background:linear-gradient(90deg,#519166,#6f8f62);color:#fff;',
+      'box-shadow:0 3px 8px rgba(58,110,70,.3);}',
     '.app-avatar{width:34px;height:34px;border-radius:50%;overflow:hidden;flex:0 0 auto;',
       'background:#fff;display:flex;align-items:center;justify-content:center;',
       'box-shadow:0 1px 4px rgba(58,92,63,.18);}',
@@ -203,26 +223,18 @@ function injectStyles() {
 }
 
 /* Свежесть кэша: перезагрузка страницы не ходит в сеть,
-   если данные в кэше моложе минуты. Используется в event.js (reload). */
+   если данные в кэше моложе минуты. Используется в event.js (reload).
+   При принудительном обновлении (кнопка ↻) isForceRefresh()
+   позволяет страницам проигнорировать эту проверку. */
 function isFresh(entry) {
   return !!(entry && entry.t && (Date.now() - entry.t) >= 0 && (Date.now() - entry.t) < 60000);
 }
 window.isFresh = isFresh;
-window.splashAlreadyShown = splashAlreadyShown;
-window.markSplashShown = markSplashShown;
-window.hideBootIfSplashShown = hideBootIfSplashShown;
-window.isForceRefresh = isForceRefresh;
-window.applyBlockDefaults = applyBlockDefaults;
 
 /* ---------- 8. Старт страницы ---------- */
 async function initPage() {
   injectStyles();
   buildHeader();
-  /* блоки-«гармошки»: на странице компании раскрыты «Встречи»,
-     на странице встречи — «Расчёт», остальные блоки закрыты */
-  const p = location.pathname;
-  if (/company\.html/.test(p)) applyBlockDefaults(['Встречи']);
-  else if (/event\.html/.test(p)) applyBlockDefaults(['Расчёт']);
   fetchProfile(); // имя и фото приходят фоном, но страницы умеют дожидаться (whenProfileReady)
 }
 
