@@ -1,7 +1,7 @@
 'use strict';
 
 /* ===== Должок! — страница встречи ===== */
-console.log('dolzhok: event — cache-first активен (v39), сохранения в фоне');
+console.log('dolzhok: event — cache-first активен (v40), сохранения в фоне');
 const params = new URLSearchParams(location.search);
 const companyId = params.get('companyId');
 const eventId = params.get('id');
@@ -715,8 +715,40 @@ $('delete-event').addEventListener('click', async function () {
   }
 });
 
+/* Подтянуть свежую структуру из компании в открытую встречу:
+   getEvent несёт снимок компании, сохранённый вместе с событием, поэтому
+   новые участники и составы семей он не отражает. Дополняем его свежим
+   getCompany (или его кэшем, если сеть недоступна). */
+async function syncCompanyStructure() {
+  if (!state.ev || !state.ev.company) return;
+  let fresh = null, netErr = null;
+  try {
+    fresh = await api('getCompany', { companyId: companyId });
+  } catch (e) {
+    netErr = e;
+    try {
+      const entry = (window.cacheGet) ? cacheGet('company:' + companyId) : null;
+      if (entry && entry.v && entry.v.participants) fresh = entry.v;
+    } catch (e2) {}
+  }
+  if (!fresh || !fresh.participants) {
+    setMsg('Не удалось подтянуть состав: ' + ((netErr && netErr.message) || 'нет данных'), true);
+    render();
+    return;
+  }
+  state.ev.company.participants = fresh.participants || [];
+  state.ev.company.families = fresh.families || [];
+  try { Cache.store.set('event:' + eventId, state.ev); } catch (e3) {}
+  console.log('dolzhok: структура подтянута — участников ' + fresh.participants.length +
+    ', семей ' + (fresh.families || []).length);
+  setMsg('');
+  render();
+}
+
 $('refresh-avail').addEventListener('click', async function () {
-  await reload(true);
+  if (!state.ev) return;
+  await reload(true);            /* свежая встреча: покупки, отметки, расчёт */
+  await syncCompanyStructure();  /* свежая структура из компании */
 });
 
 $('freeze-btn').addEventListener('click', async function () {

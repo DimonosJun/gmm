@@ -1,5 +1,5 @@
 'use strict';
-/* Dolzhok — страница компании, cache-first v36: панели закрываются сразу, сохранения в фоне */
+/* Dolzhok — страница компании, cache-first v37: панели закрываются сразу, сохранения в фоне */
 
 /* ===== Должок! — страница компании ===== */
 const companyId = new URLSearchParams(location.search).get('id');
@@ -53,6 +53,8 @@ function warmEvents() {
 }
 
 async function reload(force) {
+  /* ↻ в шапке ставит метку принудительного обновления — тогда ходим в сеть, минуя кэш */
+  if (!force && window.isForceRefresh && isForceRefresh()) force = true;
   const key = 'company:' + companyId;
   let entry = null;
   try { entry = (window.cacheGet) ? cacheGet(key) : null; } catch (e) {}
