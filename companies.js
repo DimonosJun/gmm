@@ -1,16 +1,14 @@
 'use strict';
 
-/* companies.js (v37): главный экран на companies.html.
-   Заставка с прогрессом живёт здесь и показывается только при свежем
-   входе в приложение. Решают document.referrer и тип навигации —
+/* companies.js (v34): главный экран на companies.html.
+   Стакан (заставка с прогрессом) живёт здесь и показывается только при
+   свежем входе в приложение. Решают document.referrer и тип навигации —
    никаких флагов в хранилищах:
-   - пришёл с company.html / event.html — прогресс не нужен;
+   - пришёл с company.html / event.html / index.html — стакан не нужен;
    - возврат «назад» (навигация back_forward) — тоже нет;
-   - ?force=1 (кнопка обновления) — показываем прогресс до прихода данных;
-   - иначе это свежий запуск — показываем заставку и грузим данные по сети.
-   Вся стартовая логика обёрнута в try/catch: любая ошибка старта видна
-   на странице, а не только в консоли. */
-console.log('dolzhok: companies v37 — прогресс + диагностика старта');
+   - ?force=1 (кнопка обновления) — стакан уже был на index.html, здесь нет;
+   - иначе это свежий запуск — показываем стакан и грузим данные по сети. */
+console.log('dolzhok: companies v38 — прогресс при свежем входе и обновлении');
 let ready = false;
 let splashPending = false;
 const state = { companies: [] };
@@ -23,7 +21,7 @@ function showMain() {
 }
 function unblock() {
   if (ready) return;
-  if (splashPending) return; /* заставка сама откроет экран в свой момент */
+  if (splashPending) return; /* стакан сам откроет экран в свой момент */
   ready = true;
   showMain();
 }
@@ -56,8 +54,8 @@ function renderCompanies() {
   } catch (e) { showListError(e); }
 }
 
-/* карточка создания компании: если в HTML есть готовая форма — используем её,
-   если нет — рисуем сами. Поле «ваше имя» в ВК не нужно: создателя вписывает профиль. */
+// карточка создания компании: если в HTML есть готовая форма — используем её,
+// если нет — рисуем сами. Поле «ваше имя» в ВК не нужно: создателя вписывает профиль.
 function ensureCreateCard() {
   let card = $('create-card');
   if (!card) {
@@ -125,7 +123,7 @@ async function createCompany() {
   }
 }
 
-/* --- Решение о показе заставки: по referrer и типу навигации --- */
+/* --- Решение о показе стакана: по referrer и типу навигации --- */
 function decideSplash() {
   let ref = '';
   try { ref = String(document.referrer || ''); } catch (e) {}
@@ -134,53 +132,18 @@ function decideSplash() {
     const nav = (window.performance && performance.getEntriesByType) ? performance.getEntriesByType('navigation') : null;
     if (nav && nav[0] && nav[0].type) navType = nav[0].type;
   } catch (e) {}
-  /* index.html в списке источников больше нет: он теперь мгновенный
-     редирект, и после него прогресс как раз нужен */
-  const fromScreens = /company\.html|event\.html/i.test(ref);
+  const fromScreens = /company\.html|event\.html|index\.html/i.test(ref);
   let force = false;
   try { force = /[?&]force=1/.test(location.search); } catch (e) {}
-  /* прогресс — при обновлении (↻) и при свежем запуске;
-     возврат из компании/встречи, «назад» и перезагрузка — без него */
-  return force || (!fromScreens && navType !== 'back_forward' && navType !== 'reload');
+  /* inapp=1 в адресе = пришли по внутренней ссылке (возврат из компании/встречи),
+  прогресс не нужен */
+  const marked = /[?&](inapp|back)=1/.test(location.search);
+  return !force && !marked && !fromScreens && navType !== 'back_forward' && navType !== 'reload';
 }
 
-/* --- Заставка: анимация 0 → 90%, на приходе данных — рывок до 100% и открытие --- */
-/* Прогресс: если разметки загрузки на странице нет — создаём сами,
-   со своими стилями, чтобы не зависеть от style.css */
-function ensureSplash() {
-  let boot = $('boot');
-  if (!boot) {
-    boot = document.createElement('div');
-    boot.id = 'boot';
-    if (document.body.firstChild) document.body.insertBefore(boot, document.body.firstChild);
-    else document.body.appendChild(boot);
-  }
-  boot.innerHTML =
-    '<div class="boot-title">Должок! ☝️</div>' +
-    '<div class="boot-barwrap"><div id="boot-bar"></div></div>' +
-    '<div id="boot-pct">0%</div>';
-  try {
-    if (!document.getElementById('boot-inline-style')) {
-      const st = document.createElement('style');
-      st.id = 'boot-inline-style';
-      st.textContent = [
-        '#boot{position:fixed;top:0;left:0;right:0;bottom:0;z-index:999;background:#f4f7f0;',
-        'display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;}',
-        '#boot .boot-title{font-size:26px;font-weight:700;color:#2c3a2f;}',
-        '#boot .boot-barwrap{width:min(260px,70vw);height:10px;border-radius:6px;background:#dfe8d8;overflow:hidden;}',
-        '#boot #boot-bar{width:0%;height:100%;border-radius:6px;background:linear-gradient(90deg,#5a9e6f,#7a9a6d);transition:width .2s linear;}',
-        '#boot #boot-pct{font-size:14px;color:#7a8a7c;}'
-      ].join('');
-      document.head.appendChild(st);
-    }
-    boot.style.display = 'flex';
-  } catch (e) {}
-  return boot;
-}
-
+/* --- Стакан: анимация 0 → 90%, на приходе данных — рывок до 100% и открытие --- */
 function startSplashFlow() {
   splashPending = true;
-  ensureSplash();
   const bar = $('boot-bar');
   const pct = $('boot-pct');
   let val = 0;
@@ -217,8 +180,8 @@ function startSplashFlow() {
   setTimeout(function () { arrived = true; }, 8000);
 }
 
-/* в режиме заставки грузим сразу из сети (это и есть «загрузка данных»),
-   в обычном режиме — кэш мгновенно, сеть тихо обновляет (stale-while-revalidate) */
+// в режиме стакана грузим сразу из сети (это и есть «загрузка данных»),
+// в обычном режиме — кэш мгновенно, сеть тихо обновляет (stale-while-revalidate)
 async function loadCompanies() {
   const force = !!(window.isForceRefresh && window.isForceRefresh()) || !!window.__splashMode;
   let cached = null;
@@ -258,40 +221,27 @@ async function loadCompanies() {
 }
 
 (async function () {
+  let splash = false;
+  try { splash = decideSplash(); } catch (e) { splash = false; }
+  window.__splashMode = splash;
+  const main = $('main');
+  const boot = $('boot');
   try {
-    let splash = false;
-    try { splash = decideSplash(); } catch (e) { splash = false; }
-    window.__splashMode = splash;
-    const main = $('main');
-    const boot = $('boot');
-    try {
-      if (main) main.style.display = splash ? 'none' : '';
-      if (boot && !splash) boot.style.display = 'none';
-    } catch (e) {}
-    /* предохранитель: как бы ни пошло дальше — экран откроется */
-    setTimeout(function () {
-      splashPending = false;
-      unblock();
-    }, 9000);
-    if (splash) startSplashFlow();
-    try {
-      await initPage();
-    } catch (e) {
-      console.log('dolzhok: старт — ошибка init:', (e && e.message) || e);
-    }
-    loadCompanies();
-    try { loadAvatars('').then(function () { safeRender(); }); } catch (e) {}
-  } catch (fatal) {
-    /* ошибка старта видна на странице, а не только в консоли */
+    if (main) main.style.display = splash ? 'none' : '';
+    if (boot && !splash) boot.style.display = 'none';
+  } catch (e) {}
+  /* предохранитель: как бы ни пошло дальше — экран откроется */
+  setTimeout(function () {
     splashPending = false;
-    ready = true;
-    showMain();
-    try {
-      const b = $('boot');
-      if (b) b.style.display = 'none';
-    } catch (e) {}
-    try { setMsg('Ошибка запуска: ' + ((fatal && fatal.message) || fatal), true); } catch (e) {}
-    try { safeRender(); } catch (e) {}
+    unblock();
+  }, 9000);
+  if (splash) startSplashFlow();
+  try {
+    await initPage();
+  } catch (e) {
+    console.log('dolzhok: старт — ошибка init:', (e && e.message) || e);
   }
+  loadCompanies();
+  try { loadAvatars('').then(function () { safeRender(); }); } catch (e) {}
 })();
 window.avatarsChanged = function () { renderCompanies(); };
