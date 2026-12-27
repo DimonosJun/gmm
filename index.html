@@ -3,13 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Должок!</title>
+<title>Посиделки</title>
 </head>
 <body>
-<div style="font:16px system-ui,sans-serif;padding:24px;color:#555">Открываю…</div>
 <script>
-  try { location.replace('companies.html'); } catch (e) { location.href = 'companies.html'; }
+/* Вход в приложение. Заставка и загрузка данных живут на companies.html —
+   эта страница только переправляет на неё, сохраняя параметры адреса. */
+try { location.replace('companies.html' + (location.search || '')); }
+catch (e) { location.replace('companies.html'); }
 </script>
-<noscript><a href="companies.html">Открыть приложение</a></noscript>
 </body>
 </html>
