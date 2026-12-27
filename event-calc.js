@@ -1,6 +1,7 @@
 'use strict';
 
-/* ===== Должок! — итоговый расчёт встречи ===== */
+/* ===== Должок! — итоговый расчёт встречи (v9: дроби внутри, на экране одинаковые доли) ===== */
+console.log('dolzhok: event-calc v9 — дроби внутри, одинаковые доли на экране, одно округление герою');
 function ceil50(x) { return Math.ceil(x / 50) * 50; }
 
 function unitDisplayName(u) {
@@ -36,6 +37,8 @@ function unitAvatarHtml(u, size) {
     avatarHtml(avFor('participant', pid) || pPhoto(pid), u.name || '?', size || 'sm') + '</span>';
 }
 
+const EPS = 0.000001;
+
 function computeCalc() {
   const res = { transfers: [], rounding: [], perPerson: [] };
   if (!state.ev || !state.ev.attendees) return res;
@@ -43,12 +46,12 @@ function computeCalc() {
   const pus = state.ev.purchases || [];
   if (!at.length) return res;
 
-  /* --- единицы расчёта: семья (во главе плательщик) и одиночки --- */
+  // единицы расчёта: семья (платит плательщик) и отдельные участники
   const units = {};
   const order = [];
   function unit(key, name) {
     if (!units[key]) {
-      units[key] = { key: key, name: name, members: [], paid: 0, food: 0, bal: 0, absentBuyers: [], external: false };
+      units[key] = { key: key, name: name, members: [], paid: 0, food: 0, bal: 0, exactBal: 0, absentBuyers: [], external: false };
       order.push(key);
     }
     return units[key];
@@ -68,110 +71,133 @@ function computeCalc() {
     }
   });
 
-  /* юнит покупки: покупатель-участник -> его семья или он сам;
-     покупатель вне встречи -> его семья, иначе внешний юнит X */
-  function buyerKey(p) {
-    const buyerAt = at.find(a => a.participantId === p.buyerId);
-    if (buyerAt) {
-      return buyerAt.familyId ? 'F:' + String(buyerAt.familyId) : 'I:' + buyerAt.epId;
-    }
-    const fam = state.ev.company.families.find(f => f.members.indexOf(p.buyerId) !== -1);
-    return fam ? 'F:' + String(fam.id) : 'X:' + String(p.buyerId);
-  }
-
-  /* --- шаг 1. точные доли по людям: дроби НЕ округляем --- */
+  // Шаг 1. Доли по покупкам — точные дроби, без остатков и без округлений.
   const shares = {};
-  const disp = {}; /* целые части только для отображения */
-  at.forEach(a => { shares[a.participantId] = []; disp[a.participantId] = []; });
-
+  at.forEach(a => { shares[a.participantId] = []; });
+  const buyerKeys = [];
   pus.forEach((p, idx) => {
-    /* зачисление денег покупателю или его семье */
-    const k = buyerKey(p);
-    if (units[k]) {
-      units[k].paid += p.amount;
-      if (k.indexOf('F:') === 0) {
-        const buyerAt = at.find(a => a.participantId === p.buyerId);
-        if (!buyerAt) {
-          const u = units[k];
-          if (u.absentBuyers.indexOf(p.buyerName || '?') === -1) u.absentBuyers.push(p.buyerName || '?');
-        }
-      }
+    // зачисление денег покупателю или его семье
+    const buyerAt = at.find(a => a.participantId === p.buyerId);
+    let buyKey = '';
+    if (buyerAt) {
+      buyKey = buyerAt.familyId ? 'F:' + String(buyerAt.familyId) : 'I:' + buyerAt.epId;
+      if (units[buyKey]) units[buyKey].paid += p.amount;
     } else {
-      const u = unit(k, p.buyerName || '?');
-      u.external = true;
-      u.paid += p.amount;
+      const fam = state.ev.company.families.find(f => f.members.indexOf(p.buyerId) !== -1);
+      const famUnitKey = fam ? 'F:' + String(fam.id) : null;
+      if (famUnitKey && units[famUnitKey]) {
+        buyKey = famUnitKey;
+        units[famUnitKey].paid += p.amount;
+        if (units[famUnitKey].absentBuyers.indexOf(p.buyerName || '?') === -1) {
+          units[famUnitKey].absentBuyers.push(p.buyerName || '?');
+        }
+      } else {
+        const u = unit('X:' + String(p.buyerId), p.buyerName || '?');
+        buyKey = u.key;
+        u.external = true;
+        u.paid += p.amount;
+      }
     }
-    /* делёж еды точными долями по весам; не поделился, если не ел никто */
+    buyerKeys.push(buyKey);
+    // делёж еды по весам: точная дробь, храним как есть
     const eaters = at.filter(a => (p.notAte || []).indexOf(a.participantId) === -1);
-    if (!eaters.length) return;
-    const totalW = eaters.reduce((s, a) => s + (Number(a.weight) || 1), 0);
-    eaters.forEach(a => {
-      const w = Number(a.weight) || 1;
-      shares[a.participantId][idx] = p.amount * w / totalW;
-    });
-    /* отображение: метод наибольших остатков, в сумме ровно цена покупки */
-    const fr = eaters.map(a => {
-      const f = p.amount * (Number(a.weight) || 1) / totalW;
-      return { a: a, base: Math.floor(f), frac: f - Math.floor(f) };
-    });
-    let assigned = 0;
-    fr.forEach(x => { disp[x.a.participantId][idx] = x.base; assigned += x.base; });
-    fr.sort((x, y) => y.frac - x.frac || String(x.a.participantId).localeCompare(String(y.a.participantId)));
-    for (let i = 0; i < p.amount - assigned; i++) disp[fr[i % fr.length].a.participantId][idx] += 1;
+    if (eaters.length) {
+      const totalW = eaters.reduce((s, a) => s + (Number(a.weight) || 1), 0);
+      eaters.forEach(a => {
+        const w = Number(a.weight) || 1;
+        shares[a.participantId][idx] = p.amount * w / totalW;
+      });
+    }
   });
 
-  /* --- шаги 2-3. суммирование по семьям и точные балансы юнитов --- */
+  // Шаг 2-3. Точные балансы юнитов (заплатил минус съел).
   order.forEach(k => {
     const u = units[k];
     u.food = u.members.reduce((s, m) => s + shares[m.participantId].reduce((x, y) => x + (y || 0), 0), 0);
-    u.bal = u.paid - u.food;
+    u.exactBal = u.paid - u.food;
   });
 
-  /* --- шаг 4. округление получившихся сумм: у всех юнитов вниз до ближайших 50 --- */
-  function floor50(x) {
-    if (Math.abs(x) < 0.01) return 0;
-    return Math.floor(x / 50 + 1e-9) * 50;
-  }
-  const floored = {};
-  order.forEach(k => { floored[k] = floor50(units[k].bal); });
-  /* разница = ровно то, что срезало округление; всегда кратна 50 */
-  const diff = -order.reduce((s, k) => s + floored[k], 0);
+  const totalFood = order.reduce((s, k) => s + units[k].food, 0);
+  const totalPaid = order.reduce((s, k) => s + units[k].paid, 0);
 
-  /* --- шаг 5. вся разница достаётся герою: покупателю самой дорогой покупки --- */
-  let heroKey = null;
-  let top = null;
-  pus.forEach(p => { if (!top || p.amount > top.amount) top = p; });
-  if (top) {
-    const hk = buyerKey(top);
-    if (units[hk]) heroKey = hk;
-  }
-  if (heroKey) floored[heroKey] += diff;
-  if (heroKey && diff > 0) {
-    res.rounding = [{ key: heroKey, unit: units[heroKey], name: units[heroKey].name || '?', amount: diff }];
-  }
-
-  /* --- шаг 6. переводы из округлённых балансов: все суммы кратны 50 --- */
-  const debtors = order.map(k => units[k]).filter(u => floored[u.key] < 0).sort((a, b) => floored[a.key] - floored[b.key]);
-  const creditors = order.map(k => units[k]).filter(u => floored[u.key] > 0).sort((a, b) => floored[b.key] - floored[a.key]);
-  const rem = {};
-  creditors.forEach(c => { rem[c.key] = floored[c.key]; });
-  debtors.forEach(d => {
-    let need = -floored[d.key];
-    while (need > 0) {
-      const avail = creditors.filter(c => rem[c.key] > 0).sort((a, b) => rem[b.key] - rem[a.key]);
-      if (!avail.length) break;
-      const target = avail[0];
-      const t = Math.min(need, rem[target.key]);
-      res.transfers.push({ from: d, to: target, amount: t, exact: t });
-      rem[target.key] -= t;
-      need -= t;
+  if (totalPaid - totalFood < 0.005) {
+    // Шаг 4-5. Округление один раз: все, кроме героя, — вниз до ближайших 50,
+    // вся разница — одной положительной поправкой покупателю самой дорогой покупки.
+    let heroKey = '';
+    let bestAmt = -1;
+    pus.forEach((p, idx) => {
+      if (p.amount > bestAmt) { bestAmt = p.amount; heroKey = buyerKeys[idx]; }
+    });
+    if (heroKey && units[heroKey]) {
+      let flooredOthers = 0;
+      order.forEach(k => {
+        const u = units[k];
+        if (k === heroKey) return;
+        u.bal = Math.floor((u.exactBal + EPS) / 50) * 50;
+        flooredOthers += u.bal;
+      });
+      units[heroKey].bal = -flooredOthers;
+      const diff = units[heroKey].bal - units[heroKey].exactBal;
+      if (Math.abs(diff) >= 0.005) {
+        res.rounding = [{ key: heroKey, unit: units[heroKey], name: units[heroKey].name || '?', amount: Math.round(diff) }];
+      }
     }
-  });
+    // переводы из округлённых сумм: все кратны 50, платим ровно долг
+    const debtors = order.map(k => units[k]).filter(u => u.bal < 0).sort((a, b) => a.bal - b.bal);
+    const creditors = order.map(k => units[k]).filter(u => u.bal > 0).sort((a, b) => b.bal - a.bal);
+    const rem = {};
+    creditors.forEach(c => { rem[c.key] = c.bal; });
+    debtors.forEach(d => {
+      let need = -d.bal;
+      while (need > 0) {
+        const avail = creditors.filter(c => rem[c.key] > 0).sort((a, b) => rem[b.key] - rem[a.key]);
+        if (!avail.length) break;
+        const target = avail[0];
+        const t = Math.min(need, rem[target.key]);
+        res.transfers.push({ from: d, to: target, amount: t, exact: t });
+        rem[target.key] -= t;
+        need -= t;
+      }
+    });
+  } else {
+    // редкий случай: есть покупка, которую не ел никто — суммы не сходятся,
+    // работаем по старой схеме (округление каждого перевода вверх до 50)
+    const debtors = order.map(k => units[k]).filter(u => u.exactBal < 0).sort((a, b) => a.exactBal - b.exactBal);
+    const creditors = order.map(k => units[k]).filter(u => u.exactBal > 0).sort((a, b) => b.exactBal - a.exactBal);
+    order.forEach(k => { units[k].bal = units[k].exactBal; });
+    const rem = {};
+    creditors.forEach(c => { rem[c.key] = c.exactBal; });
+    debtors.forEach(d => {
+      let need = -d.exactBal;
+      while (need > 0) {
+        const avail = creditors.filter(c => rem[c.key] > 0).sort((a, b) => rem[b.key] - rem[a.key]);
+        if (!avail.length) break;
+        const target = avail[0];
+        const t = Math.min(need, rem[target.key]);
+        const pay = Math.max(ceil50(t), 50);
+        res.transfers.push({ from: d, to: target, amount: pay, exact: t });
+        rem[target.key] -= t;
+        need -= t;
+      }
+    });
+    const bonus = {};
+    res.transfers.forEach(t => {
+      bonus[t.to.key] = (bonus[t.to.key] || 0) + (t.amount - t.exact);
+    });
+    res.rounding = Object.keys(bonus)
+      .filter(k => bonus[k] > 0)
+      .map(k => ({ key: k, unit: units[k], name: units[k].name || '?', amount: bonus[k] }));
+  }
 
-  /* --- статистика по людям: отображение с целыми частями --- */
+  // Шаг 6. Статистика по людям: внутри — дроби, на экране — целая часть,
+  // одинаковая у всех едоков одной покупки (1000/3 -> 333 у каждого).
   res.perPerson = at.map(a => {
+    const got = shares[a.participantId] || [];
     const parts = [];
-    for (let idx = 0; idx < pus.length; idx++) parts.push(disp[a.participantId][idx] || 0);
+    for (let idx = 0; idx < pus.length; idx++) {
+      const v = got[idx];
+      parts.push(v ? Math.floor(v + EPS) : 0);
+    }
     return {
       name: a.name,
       participantId: a.participantId,
@@ -288,5 +314,3 @@ function renderCalc() {
 }
 
 // ---------- Фиксация ----------
-
-console.log('dolzhok: event-calc v8 — точные доли → семьи → балансы → одно округление герою');
