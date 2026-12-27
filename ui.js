@@ -1,6 +1,6 @@
 'use strict';
 
-/* ===== Должок! — общий интерфейс: шапка, сообщения, кэш, стили (v12) ===== */
+/* ===== Должок! — общий интерфейс: шапка, сообщения, кэш, стили (v13) ===== */
 /* ---------- 6. Мелкая обвязка, которой пользуются все экраны ---------- */
 window.$ = window.$ || function (id) { return document.getElementById(id); };
 function esc(s) {
@@ -25,15 +25,15 @@ function setMsg(text, isErr) {
 }
 function cacheGet(key) {
   try {
-    const raw = sessionStorage.getItem('dolzhokCache:' + key);
+    const raw = localStorage.getItem('dolzhokCache:' + key);
     return raw ? JSON.parse(raw) : null;
   } catch (e) { return null; }
 }
 function cacheSet(key, v) {
-  try { sessionStorage.setItem('dolzhokCache:' + key, JSON.stringify({ v: v, t: Date.now() })); } catch (e) {}
+  try { localStorage.setItem('dolzhokCache:' + key, JSON.stringify({ v: v, t: Date.now() })); } catch (e) {}
 }
 function cacheDel(key) {
-  try { sessionStorage.removeItem('dolzhokCache:' + key); } catch (e) {}
+  try { localStorage.removeItem('dolzhokCache:' + key); } catch (e) {}
 }
 
 /* ---------- Заставка «стакан»: один раз за запуск приложения ---------- */
@@ -99,8 +99,10 @@ window.hideBootIfSplashShown = function () {
   return true;
 };
 
-/* Свежий флаг принудительного обновления (живёт 10 секунд). */
+/* Свежий флаг принудительного обновления (живёт 10 секунд).
+   Сначала адрес: заставка возвращает страницу с ?force=1 — надёжно всегда. */
 window.isForceRefresh = function () {
+  try { if (/[?&]force=1/.test(location.search)) return true; } catch (e) {}
   try {
     let t = parseInt(sessionStorage.getItem(REFRESH_KEY), 10) || 0;
     if (!t) t = parseInt(_lsGet(REFRESH_KEY), 10) || 0;
@@ -205,7 +207,11 @@ function forceRefresh() {
   _lsSet(SPLASH_FORCE_KEY, '1');
   try { sessionStorage.setItem(REFRESH_KEY, String(Date.now())); } catch (e) {}
   _lsSet(REFRESH_KEY, String(Date.now()));
-  location.reload();
+  /* путь на страницу-заставку: она покажет стакан и вернёт нас на текущий
+     экран с ?force=1 — принудительное обновление идёт через адрес,
+     а не через хранилища */
+  const back = (location.pathname.split('/').pop() || 'companies.html') + String(location.search || '');
+  location.href = './index.html?force=1&back=' + encodeURIComponent(back);
 }
 
 function buildHeader() {
@@ -327,4 +333,4 @@ window.initialsFor = initialsFor;
 window.updateHeaderAvatar = updateHeaderAvatar;
 window.initPage = initPage;
 window.applyBlockDefaults = applyBlockDefaults;
-console.log('dolzhok ui v12: загружен');
+console.log('dolzhok ui v13: загружен');

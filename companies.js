@@ -1,8 +1,8 @@
-/* companies.js (v32): cache-first — кэш на экран мгновенно, сеть обновляет в фоне.
-   Стакан один раз за запуск (ui.js: hideBootIfSplashShown).
-   Ключевое: unblock() не только прячет #boot, но и ПОКАЗЫВАЕТ #main —
-   без этого после скрытия загрузочного экрана остаётся пустая страница.
-   Плюс страховка: таймер снимает экран в любом случае. */
+/* companies.js (v33): главный экран живёт на companies.html.
+   Заставка «стакан» — отдельная страница index.html: она показывается один
+   раз при запуске и сама переходит сюда, поэтому никаких флагов показа
+   больше не нужно. #main виден всегда — пустая страница невозможна.
+   Принудительное обновление: параметр ?force=1 в адресе (ставит заставка). */
 console.log('dolzhok: companies — cache-first активен');
 let ready = false;
 const state = { companies: [] };
@@ -119,12 +119,13 @@ async function createCompany() {
 // кэш рисуем мгновенно и СРАЗУ снимаем загрузочный экран,
 // сеть лишь тихо обновляет данные (stale-while-revalidate)
 async function loadCompanies() {
+  const force = window.isForceRefresh ? window.isForceRefresh() : false;
   let cached = null;
   try {
     if (window.Cache && Cache.store && Cache.store.peek) cached = Cache.store.peek('companies');
     else if (window.cacheGet) { const w = cacheGet('companies'); cached = w && w.v ? w.v : null; }
   } catch (e) { cached = null; }
-  if (cached && cached.length) {
+  if (cached && cached.length && !force) {
     state.companies = cached;
     safeRender();
     setLoading(false);
@@ -136,6 +137,13 @@ async function loadCompanies() {
     state.companies = d.companies || [];
     try { Cache.store.set('companies', state.companies); } catch (e) {}
     setMsg('');
+    try {
+      if (force && /[?&]force=1/.test(location.search)) {
+        const u = new URL(location.href);
+        u.searchParams.delete('force');
+        history.replaceState(null, '', u.pathname + (u.search || ''));
+      }
+    } catch (e) {}
   } catch (e) {
     if (cached && cached.length) setMsg('Нет связи — показаны сохранённые данные');
     else setMsg('Ошибка: ' + e.message, true);
@@ -147,13 +155,18 @@ async function loadCompanies() {
 }
 
 (async function () {
-  /* страховка номер один: как бы ни завершились шаги ниже, экран откроется */
+  /* главный экран виден с первой миллисекунды — что бы ни случилось ниже,
+     пустой страницы не будет: список или сообщение об ошибке */
+  try {
+    const m = $('main');
+    if (m) m.style.display = '';
+    const b = $('boot');
+    if (b) b.style.display = 'none'; /* на всякий случай, если страница ещё старая */
+  } catch (e) {}
+  /* страховка номер один: как бы ни завершились шаги ниже, экран открыт */
   setTimeout(unblock, 8000);
   try {
     await initPage();
-    /* стакан — один раз за запуск: если заставка уже была,
-       прячем загрузочный экран сразу, список подтянется из кэша */
-    if (window.hideBootIfSplashShown) window.hideBootIfSplashShown();
   } catch (e) {
     console.log('dolzhok: старт — ошибка init:', (e && e.message) || e);
   }
