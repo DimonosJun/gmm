@@ -92,10 +92,14 @@ async function createCompany() {
   const nameEl = $('new-company');
   const name = (nameEl ? nameEl.value : '').trim();
   if (!name) { setMsg('Введите название компании', true); return; }
-  /* свежая сессия: профиль мог ещё не успеть прийти из ВК — дождёмся,
-     чтобы записать настоящее имя, а не «Владелец» */
-  if (!window.VK_USER_NAME && window.whenProfileReady) {
+  /* свежая сессия: профиль мог ещё не успеть прийти из ВК — дождёмся
+     и имени, и фото, иначе в таблицу уйдут пустые поля */
+  if (window.whenProfileReady) {
     try { await window.whenProfileReady; } catch (e) {}
+    const t0 = Date.now();
+    while (!(window.VK_USER_NAME && window.VK_USER_PHOTO) && Date.now() - t0 < 3000) {
+      await new Promise(r => setTimeout(r, 100));
+    }
   }
   setLoading(true);
   try {
